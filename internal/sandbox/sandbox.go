@@ -54,6 +54,11 @@ func Open(cfg Config) (*Sandbox, error) {
 	if _, err := os.Lstat(filepath.Join(cfg.Rootfs, "bin", "sh")); err != nil {
 		return nil, fmt.Errorf("sandbox: no root filesystem in %s, run scripts/rootfs.sh", cfg.Rootfs)
 	}
+	rootfs, err := filepath.EvalSymlinks(cfg.Rootfs)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Rootfs = rootfs
 	workspace, err := filepath.Abs(cfg.Workspace)
 	if err != nil {
 		return nil, err
