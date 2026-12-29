@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func workspace(t *testing.T) (*ReadFile, string) {
+func workspace(t *testing.T) (ReadFile, string) {
 	t.Helper()
 	base := t.TempDir()
 	dir := filepath.Join(base, "work")
@@ -31,11 +31,11 @@ func workspace(t *testing.T) (*ReadFile, string) {
 			t.Fatal(err)
 		}
 	}
-	f, err := NewReadFile(dir)
+	w, err := OpenWorkspace(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, dir
+	return ReadFile{w}, dir
 }
 
 func TestReadFile(t *testing.T) {
@@ -92,11 +92,11 @@ func TestPolicySeesTheRealPath(t *testing.T) {
 func TestRelativeWorkspaceAcceptsAbsolutePath(t *testing.T) {
 	_, dir := workspace(t)
 	t.Chdir(dir)
-	f, err := NewReadFile(".")
+	w, err := OpenWorkspace(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Plan(`{"path":"` + filepath.Join(dir, "a.txt") + `"}`); err != nil {
+	if _, err := (ReadFile{w}).Plan(`{"path":"` + filepath.Join(dir, "a.txt") + `"}`); err != nil {
 		t.Error(err)
 	}
 }

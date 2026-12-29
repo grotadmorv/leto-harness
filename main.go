@@ -64,14 +64,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	readFile, err := tool.NewReadFile(".")
+	workspace, err := tool.OpenWorkspace(".")
 	if err != nil {
 		return err
 	}
 	a := &agent.Agent{
 		Model:     openrouter.New(openrouter.DefaultURL, key),
 		ModelName: *model,
-		Tools:     []agent.Tool{readFile},
+		Tools:     []agent.Tool{tool.ReadFile{Workspace: workspace}},
 		Policy:    engine,
 		Limits:    limits,
 	}
