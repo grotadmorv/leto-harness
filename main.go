@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/prompt"
 	"github.com/grotadmorv/leto-harness/internal/sandbox"
 	"github.com/grotadmorv/leto-harness/internal/session"
+	"github.com/grotadmorv/leto-harness/internal/skill"
 	"github.com/grotadmorv/leto-harness/internal/tool"
 )
 
@@ -49,6 +51,7 @@ var rules = []policy.Rule{
 	{ID: "explore", Effect: policy.Allow, Actions: []policy.Action{policy.Explore}, Pattern: "*"},
 	{ID: "run-command", Effect: policy.Ask, Actions: []policy.Action{policy.Execute}, Pattern: "*"},
 	{ID: "remember", Effect: policy.Ask, Actions: []policy.Action{policy.Remember}, Pattern: "*"},
+	{ID: "read-skill", Effect: policy.Allow, Actions: []policy.Action{policy.ReadSkill}, Pattern: "*"},
 	{ID: "no-env", Effect: policy.Deny, Actions: files, Pattern: ".env*"},
 	{ID: "no-git", Effect: policy.Deny, Actions: files, Pattern: ".git"},
 	{ID: "no-ssh", Effect: policy.Deny, Actions: files, Pattern: ".ssh"},
@@ -84,7 +87,11 @@ func run() error {
 	case question == "" && !cli.IsTerminal(os.Stdin):
 		return errors.New(`no question: leto "your question", or leto alone in a terminal`)
 	}
-	engine, err := loadPolicy()
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	engine, err := loadPolicy(configDir)
 	if err != nil {
 		return err
 	}
@@ -120,6 +127,13 @@ func run() error {
 		box.Warm(false)
 		a.Tools = append(a.Tools, tool.Bash{Sandbox: box})
 	}
+	skills, err := loadSkills(engine, filepath.Join(configDir, "leto", "skills"))
+	if err != nil {
+		return err
+	}
+	if len(skills) > 0 {
+		a.Tools = append(a.Tools, tool.Skill{Skills: skills})
+	}
 	notes := memory.Open(filepath.Join(data, "memory"), project)
 	if len(history) == 0 {
 		instructions, err := projectInstructions(engine, workspace)
@@ -130,7 +144,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		history = prompt.Open(instructions, remembered)
+		history = prompt.Open(instructions, remembered, skill.Index(skills))
 	}
 	chat := &cli.Chat{Runner: a, Store: saved, History: history, CompactAt: compactAt, Out: os.Stdout, Info: os.Stderr}
 	prompter := cli.NewPrompter(os.Stdin, os.Stderr)
@@ -175,6 +189,19 @@ func openSession(data, project string, resume bool) (*session.Session, []message
 	return saved, history, err
 }
 
+func loadSkills(engine *policy.Engine, dir string) ([]skill.Skill, error) {
+	if err := config.OutOfReach(".", dir); err != nil {
+		return nil, err
+	}
+	skills, problems := skill.Load(dir)
+	for _, problem := range problems {
+		fmt.Fprintln(os.Stderr, "leto:", problem)
+	}
+	return slices.DeleteFunc(skills, func(s skill.Skill) bool {
+		return engine.Decide(policy.Request{Action: policy.ReadSkill, Resource: s.Name}).Effect == policy.Deny
+	}), nil
+}
+
 func projectInstructions(engine *policy.Engine, workspace *tool.Workspace) (string, error) {
 	if _, err := os.Stat(instructionsFile); errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -189,11 +216,7 @@ func projectInstructions(engine *policy.Engine, workspace *tool.Workspace) (stri
 	return op.Run(context.Background())
 }
 
-func loadPolicy() (*policy.Engine, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return nil, err
-	}
+func loadPolicy(dir string) (*policy.Engine, error) {
 	project, err := config.ProjectRules(dir, ".")
 	if err != nil {
 		return nil, err

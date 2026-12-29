@@ -79,3 +79,29 @@ func TestProjectInstructions(t *testing.T) {
 		t.Errorf("got %q, %v", got, err)
 	}
 }
+
+func TestForbiddenSkillsAreNotListed(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	for _, name := range []string{"commit", "deploy"} {
+		if err := os.Mkdir(dir+"/"+name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/"+name+"/SKILL.md", []byte("---\nname: "+name+"\ndescription: d\n---\nbody"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := policy.New(rules...)
+	if err == nil {
+		e, err = e.Override(policy.Rule{ID: "no-deploy", Effect: policy.Deny, Actions: []policy.Action{policy.ReadSkill}, Pattern: "deploy"})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadSkills(e, dir); err != nil || len(got) != 1 || got[0].Name != "commit" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := loadSkills(e, "skills"); err == nil {
+		t.Error("skills inside the project accepted")
+	}
+}
