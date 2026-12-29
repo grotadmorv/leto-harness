@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -12,6 +13,8 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/cli"
 	"github.com/grotadmorv/leto-harness/internal/openrouter"
 )
+
+const defaultModel = "mistralai/mistral-small-2603"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -28,7 +31,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	model := flag.String("model", os.Getenv("LETO_MODEL"), "OpenRouter model, as provider/name (default $LETO_MODEL)")
+	model := flag.String("model", cmp.Or(os.Getenv("LETO_MODEL"), defaultModel), "OpenRouter model, as provider/name")
 	flag.Parse()
 
 	key := os.Getenv("OPENROUTER_API_KEY")
@@ -36,10 +39,8 @@ func run(ctx context.Context) error {
 	switch {
 	case key == "":
 		return errors.New("OPENROUTER_API_KEY is not set")
-	case *model == "":
-		return errors.New("no model: use -model or set LETO_MODEL")
 	case prompt == "":
-		return errors.New(`no prompt: leto -model provider/name "your question"`)
+		return errors.New(`no prompt: leto "your question"`)
 	}
 	return cli.Ask(ctx, openrouter.New(openrouter.DefaultURL, key), *model, prompt, os.Stdout, os.Stderr)
 }
