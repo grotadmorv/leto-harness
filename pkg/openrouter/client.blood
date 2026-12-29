@@ -1,0 +1,14 @@
+namespace openrouter
+
+pub const DEFAULT_URL: str = "https://openrouter.ai/api/v1/chat/completions"
+
+pub layer Client(move url: str, move key: str): agent.Model needs { Transport } {
+    fn stream(request: agent.Request, emit: str -> ()) -> agent.Completion fails { agent.ModelError } {
+        let body = std.json.encode(to_wire_request(request))
+        let reply = Reply {}
+        let status = try { Transport.post(url, key, body, { bytes => receive(mut reply, bytes, emit) })? } catch {
+            TransportError { reason } => fail unavailable(reason)
+        }
+        complete(mut reply, status, emit)?
+    }
+}

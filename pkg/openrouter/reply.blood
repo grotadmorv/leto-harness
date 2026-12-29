@@ -1,0 +1,98 @@
+namespace openrouter
+
+priv const MAX_ERROR_BODY: u64 = 65_536
+
+priv struct Reply {
+    events: EventStream = EventStream {}
+    head: std.bytes.Bytes = std.bytes.Bytes.new()
+    text: str = ""
+    calls: Map<u64, message.ToolCall> = Map.new<u64, message.ToolCall>()
+    finish: agent.Finish = .Unknown
+    usage: agent.Usage = agent.Usage {}
+    is_done: bool = false
+    error: Option<agent.ModelError> = .None
+}
+
+priv fn receive(mut r: Reply, bytes: [u8], emit: str -> ()) -> bool {
+    let room = MAX_ERROR_BODY - r.head.len()
+    r.head.push_bytes(bytes[0..std.num.min(room, bytes.len())])
+    let events = try { feed(mut r.events, bytes)? } catch {
+        LineTooLong {} => {
+            r.error = .Some(unavailable("the reply has a line that is too long"))
+            return false
+        }
+    }
+    for event in events {
+        r.apply(event, emit)
+        if r.is_over() { return false }
+    }
+    true
+}
+
+priv fn complete(mut r: Reply, status: Option<u64>, emit: str -> ()) -> agent.Completion fails { agent.ModelError } {
+    if status is .Some(code) && code != 200 { fail to_status_error(code, r.head.view_of()) }
+    if !r.is_over() {
+        if end_of_events(mut r.events) is .Some(event) { r.apply(event, emit) }
+    }
+    if r.error is .Some(error) { fail error.clone() }
+    if !r.is_done { fail unavailable("the reply ended early") }
+    let parts: Vec<message.Part> = []
+    if !r.text.is_empty() { parts.push(.Text { text: r.text.clone() }) }
+    let indexes = r.calls.keys_view().to_vec()
+    indexes.sort()
+    for index in indexes {
+        if r.calls.get_cloned(index) is .Some(call) {
+            if call.id.is_empty() || call.name.is_empty() { fail unavailable("tool call $index has no id or name") }
+            parts.push(.Call { call: call.clone() })
+        }
+    }
+    agent.Completion { message: message.Message { role: .Assistant, parts }, finish: r.finish, usage: r.usage }
+}
+
+priv fn Reply.is_over(r: Reply) -> bool { r.is_done || r.error.is_some() }
+
+priv fn Reply.apply(mut r: Reply, event: str, emit: str -> ()) {
+    if event == "[DONE]" {
+        r.is_done = true
+        return
+    }
+    let chunk = try { std.json.decode<WireChunk>(event)? } catch {
+        bad => {
+            r.error = .Some(unavailable("the reply is not valid: $bad"))
+            return
+        }
+    }
+    if chunk.error is .Some(error) {
+        r.error = .Some(to_error(200, error))
+        return
+    }
+    if chunk.usage is .Some(usage) { r.usage = to_usage(usage) }
+    let choices = chunk.choices ?? []
+    if choices.is_empty() { return }
+    if choices[0].finish_reason is .Some(reason) { r.finish = to_finish(reason) }
+    if choices[0].delta is .Some(delta) { r.extend(delta, emit) }
+}
+
+priv fn Reply.extend(mut r: Reply, delta: WireDelta, emit: str -> ()) {
+    if delta.content is .Some(content) && !content.is_empty() {
+        r.text.push(content)
+        emit(content)
+    }
+    if delta.tool_calls is .Some(deltas) {
+        for d in deltas { r.extend_call(d) }
+    }
+}
+
+priv fn Reply.extend_call(mut r: Reply, d: WireToolCallDelta) {
+    let call = r.calls.get_cloned(d.index) ?? message.ToolCall { id: "", name: "", args: "" }
+    if d.id is .Some(id) && !id.is_empty() { call.id = id.clone() }
+    if d.function is .Some(function) {
+        if function.name is .Some(name) && !name.is_empty() { call.name = name.clone() }
+        if function.arguments is .Some(arguments) { call.args.push(arguments) }
+    }
+    r.calls.insert(d.index, move call)
+}
+
+priv fn unavailable(reason: str) -> agent.ModelError {
+    agent.ModelError { kind: .Unavailable, reason: reason.clone() }
+}

@@ -1,0 +1,48 @@
+namespace openrouter
+
+priv const MAX_LINE: u64 = 1_048_576
+
+@derive(Copy, Eq, Show)
+priv struct LineTooLong {}
+
+priv struct EventStream {
+    line: std.bytes.Bytes = std.bytes.Bytes.new()
+    data: Vec<str> = []
+}
+
+priv fn feed(mut s: EventStream, bytes: [u8]) -> Vec<str> fails { LineTooLong } {
+    let events: Vec<str> = []
+    for byte in bytes {
+        if byte == '\n' {
+            if s.end_line() is .Some(event) { events.push(event.clone()) }
+        } else {
+            if s.line.len() == MAX_LINE { fail LineTooLong {} }
+            s.line.push_byte(byte)
+        }
+    }
+    events
+}
+
+priv fn end_of_events(mut s: EventStream) -> Option<str> {
+    let _ = s.end_line()
+    s.dispatch()
+}
+
+priv fn EventStream.end_line(mut s: EventStream) -> Option<str> {
+    let line = std.text.from_utf8_lossy(s.line.view_of())
+    s.line.clear()
+    let text = std.text.strip_suffix(line, "\r") ?? line
+    if text.is_empty() { return s.dispatch() }
+    if text.starts_with("data:") {
+        let start: u64 = if text.starts_with("data: ") { 6 } else { 5 }
+        s.data.push(text[start..text.len()].clone())
+    }
+    .None
+}
+
+priv fn EventStream.dispatch(mut s: EventStream) -> Option<str> {
+    if s.data.is_empty() { return .None }
+    let event = std.text.join(s.data, "\n")
+    s.data.clear()
+    .Some(event)
+}
