@@ -57,7 +57,7 @@ func newAgent(t *testing.T, replies ...Completion) (*Agent, *scriptedModel, *ech
 		t.Fatal(err)
 	}
 	m, e := &scriptedModel{replies: replies}, &echoTool{}
-	return &Agent{Model: m, Tools: []Tool{e}, Policy: p, Limits: Limits{Steps: 4, OutputTokens: 100, TotalTokens: 1000}}, m, e
+	return &Agent{Model: m, Tools: []Tool{e}, Policy: p, Limits: Limits{Steps: 4, OutputTokens: 100, FreshTokens: 1000}}, m, e
 }
 
 var question = []message.Message{message.NewText(message.User, "hi")}
@@ -103,7 +103,7 @@ func TestRunLimits(t *testing.T) {
 	}
 
 	a, m, _ = newAgent(t, loop)
-	a.Limits.TotalTokens = 20
+	a.Limits.FreshTokens = 20
 	if _, err := a.Run(t.Context(), question, ignore); !errors.Is(err, ErrBudget) || len(m.requests) != 2 {
 		t.Errorf("budget: got %v after %d requests", err, len(m.requests))
 	}
@@ -261,5 +261,35 @@ func TestSessionApprovalCoversTheSameRequestOnly(t *testing.T) {
 	}
 	if !slices.Equal(asked, []string{"a", "b"}) || runs != 4 {
 		t.Errorf("asked %v, ran %d times", asked, runs)
+	}
+}
+
+func TestEveryCallIsAnsweredWhenATurnStops(t *testing.T) {
+	a, _, _ := newAgent(t, calls(
+		message.ToolCall{ID: "1", Name: "echo", Args: "a"},
+		message.ToolCall{ID: "2", Name: "write", Args: "b"},
+		message.ToolCall{ID: "3", Name: "echo", Args: "c"},
+	))
+	a.Tools = append(a.Tools, probeTool{"write", policy.WriteFile, false, func() error { return nil }})
+	turn, err := a.Run(t.Context(), question, ignore)
+	if !errors.Is(err, ErrNoApproval) {
+		t.Fatal(err)
+	}
+	want := []message.Part{
+		message.ToolResult{CallID: "1", Outcome: message.OK, Content: "got a"},
+		message.ToolResult{CallID: "2", Outcome: message.Failed, Content: "not run"},
+		message.ToolResult{CallID: "3", Outcome: message.Failed, Content: "not run"},
+	}
+	if got := turn.Messages[len(turn.Messages)-1].Parts; !slices.Equal(got, want) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestCachedTokensDoNotSpendTheBudget(t *testing.T) {
+	first := calls(message.ToolCall{ID: "1", Name: "echo", Args: "a"})
+	first.Usage = Usage{Input: 5000, Cached: 4900, Output: 10}
+	a, _, _ := newAgent(t, first, final())
+	if _, err := a.Run(t.Context(), question, ignore); err != nil {
+		t.Error(err)
 	}
 }

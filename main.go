@@ -30,7 +30,7 @@ const (
 
 var commandLimits = sandbox.Limits{Memory: 512 << 20, Processes: 128, Timeout: time.Minute}
 
-var limits = agent.Limits{Steps: 8, OutputTokens: 4096, TotalTokens: 20_000}
+var limits = agent.Limits{Steps: 8, OutputTokens: 4096, FreshTokens: 20_000}
 
 var (
 	read  = []policy.Action{policy.ReadFile}

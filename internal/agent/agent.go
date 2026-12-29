@@ -52,10 +52,11 @@ const maxParallel = 4
 type Limits struct {
 	Steps        int
 	OutputTokens int
-	TotalTokens  int
+	FreshTokens  int
 }
 
 type Agent struct {
+	Session   string
 	Model     Model
 	ModelName string
 	Tools     []Tool
@@ -78,10 +79,11 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 		specs[i] = t.Spec()
 	}
 	for range a.Limits.Steps {
-		if turn.Usage.Total() >= a.Limits.TotalTokens {
+		if turn.Usage.Fresh() >= a.Limits.FreshTokens {
 			return turn, ErrBudget
 		}
 		done, err := a.Model.Stream(ctx, Request{
+			Session:   a.Session,
 			Model:     a.ModelName,
 			Messages:  turn.Messages,
 			Tools:     specs,
@@ -107,6 +109,10 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 			n := a.batchSize(calls)
 			batch, err := a.runBatch(ctx, calls[:n], emit)
 			if err != nil {
+				for _, c := range calls {
+					results.Parts = append(results.Parts, message.ToolResult{CallID: c.ID, Outcome: message.Failed, Content: "not run"})
+				}
+				turn.Messages = append(turn.Messages, results)
 				return turn, err
 			}
 			for _, r := range batch {

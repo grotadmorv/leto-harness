@@ -12,6 +12,7 @@ type Model interface {
 }
 
 type Request struct {
+	Session   string
 	Model     string
 	Messages  []message.Message
 	Tools     []ToolSpec
@@ -48,6 +49,8 @@ type Usage struct {
 }
 
 func (u Usage) Total() int { return u.Input + u.Output }
+
+func (u Usage) Fresh() int { return u.Total() - u.Cached }
 
 func (u Usage) Add(v Usage) Usage {
 	return Usage{
