@@ -25,17 +25,8 @@ func ProjectRules(configDir, workspace string) ([]policy.Rule, error) {
 		return nil, err
 	}
 	file := filepath.Join(configDir, "leto", "policy.json")
-	for _, name := range []string{configDir, filepath.Dir(file), file} {
-		real, err := realPath(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			real, err = filepath.Abs(name)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if rel, err := filepath.Rel(project, real); err == nil && filepath.IsLocal(rel) {
-			return nil, fmt.Errorf("%s holds the leto settings: start leto from a project folder", project)
-		}
+	if err := OutOfReach(project, configDir, filepath.Dir(file), file); err != nil {
+		return nil, err
 	}
 
 	raw, err := os.Open(file)
@@ -57,6 +48,26 @@ func ProjectRules(configDir, workspace string) ([]policy.Rule, error) {
 		rules = append(rules, policy.Rule(r))
 	}
 	return rules, nil
+}
+
+func OutOfReach(workspace string, names ...string) error {
+	project, err := realPath(workspace)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		real, err := realPath(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			real, err = filepath.Abs(name)
+		}
+		if err != nil {
+			return err
+		}
+		if rel, err := filepath.Rel(project, real); err == nil && filepath.IsLocal(rel) {
+			return fmt.Errorf("%s holds the leto files: start leto from a project folder", project)
+		}
+	}
+	return nil
 }
 
 func realPath(name string) (string, error) {
