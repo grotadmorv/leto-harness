@@ -17,7 +17,8 @@ var allowedImports = map[string][]string{
 	"message":    {},
 	"policy":     {},
 	"agent":      {"message", "policy"},
-	"tool":       {"agent", "policy"},
+	"sandbox":    {},
+	"tool":       {"agent", "policy", "sandbox"},
 	"openrouter": {"agent", "message"},
 	"cli":        {"agent", "message"},
 }
@@ -44,16 +45,22 @@ func TestDependencyRule(t *testing.T) {
 	}
 }
 
-func TestOpenRouterTypesStayPrivate(t *testing.T) {
-	for _, f := range parse(t, "openrouter") {
+func TestExternalTypesStayPrivate(t *testing.T) {
+	checkExportedTypes(t, "openrouter", "Client")
+	checkExportedTypes(t, "sandbox", "Config", "Limits", "Result", "Sandbox")
+}
+
+func checkExportedTypes(t *testing.T, pkg string, public ...string) {
+	t.Helper()
+	for _, f := range parse(t, pkg) {
 		for _, decl := range f.Decls {
 			g, ok := decl.(*ast.GenDecl)
 			if !ok || g.Tok != token.TYPE {
 				continue
 			}
 			for _, s := range g.Specs {
-				if name := s.(*ast.TypeSpec).Name.Name; ast.IsExported(name) && name != "Client" {
-					t.Errorf("openrouter exports type %s", name)
+				if name := s.(*ast.TypeSpec).Name.Name; ast.IsExported(name) && !slices.Contains(public, name) {
+					t.Errorf("%s exports type %s", pkg, name)
 				}
 			}
 		}
