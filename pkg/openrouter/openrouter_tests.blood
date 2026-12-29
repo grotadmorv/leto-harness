@@ -1,0 +1,176 @@
+namespace openrouter
+
+layer Transport.Canned(status: u64, move chunks: Vec<str>): Transport, Transport.TestLog {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn post(url: str, key: str, body: str, receive: [u8] -> bool) -> Option<u64> fails { TransportError } {
+        std.sync.Shared.with_mutex(seen, { mut all => all.push("$url $key $body") })
+        if status == 0 { fail TransportError { reason: "no route" } }
+        for chunk in chunks {
+            if !receive(std.bytes.of_str(chunk)) { return .None }
+        }
+        .Some(status)
+    }
+
+    fn sent() -> Vec<str> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
+}
+
+shareable service Transport.TestLog { fn sent() -> Vec<str> }
+
+priv fn request_of(messages: [message.Message]) -> agent.Request {
+    agent.Request { session: "", model: "a/b", messages: messages.to_vec(), tools: [], max_tokens: 50 }
+}
+
+priv fn encoded(request: agent.Request) -> str { std.json.encode(to_wire_request(request)) }
+
+priv struct Streamed {
+    result: std.Result<agent.Completion, agent.ModelError>
+    deltas: Vec<str>
+}
+
+priv fn stream(status: u64, chunks: [str]) -> Streamed {
+    provide { Transport.Canned(status, chunks.to_vec()), Client("http://x", "secret") } {
+        let deltas: Vec<str> = []
+        let result = try agent.Model.stream(request_of([message.Message.from_text(.User, "hi")]), { text => deltas.push(text.clone()) })
+        Streamed { result: move result, deltas }
+    }
+}
+
+priv fn error_kind(status: u64, chunks: [str]) -> Option<agent.ModelError.Kind> {
+    match stream(status, chunks).result {
+        .Ok(_) => .None
+        .Err(error) => .Some(error.kind)
+    }
+}
+
+test "messages become the wire format" {
+    let request = request_of([message.Message.from_text(.System, "be brief"), message.Message.from_text(.User, "hi")])
+    assert encoded(request) == r#"{"model":"a/b","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}],"max_tokens":50,"stream":true}"#
+}
+
+test "tools and results become the wire format" {
+    let call = message.ToolCall { id: "1", name: "read_file", args: r#"{"path":"a"}"# }
+    let request = request_of([
+        message.Message { role: .Assistant, parts: [.Call { call }] }
+        message.Message { role: .Tool, parts: [
+            .Result { result: message.ToolResult { call_id: "1", outcome: .Ok, content: "A" } }
+            .Result { result: message.ToolResult { call_id: "2", outcome: .Denied, content: "secret" } }
+        ] }
+    ])
+    request.tools = [agent.ToolSpec { name: "read_file", description: "d", schema: r#"{"type":"object"}"# }]
+    let want = std.text.join([
+        r#"{"model":"a/b","messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]},"#
+        r#"{"role":"tool","content":"A","tool_call_id":"1"},{"role":"tool","content":"denied: secret","tool_call_id":"2"}],"#
+        r#""tools":[{"type":"function","function":{"name":"read_file","description":"d","parameters":{"type":"object"}}}],"max_tokens":50,"stream":true}"#
+    ], "")
+    assert encoded(request) == want
+}
+
+test "cache hints depend on the provider" {
+    let request = request_of([])
+    request.session = "s"
+    assert encoded(request) == r#"{"session_id":"s","model":"a/b","messages":[],"max_tokens":50,"stream":true}"#
+    request.model = "anthropic/x"
+    assert encoded(request) == r#"{"session_id":"s","cache_control":{"type":"ephemeral"},"model":"anthropic/x","messages":[],"max_tokens":50,"stream":true}"#
+}
+
+test "the next request extends the previous one" {
+    let history = [
+        message.Message.from_text(.System, "be brief")
+        message.Message.from_text(.User, "hi")
+        message.Message { role: .Assistant, parts: [.Call { call: message.ToolCall { id: "1", name: "read_file", args: "{}" } }] }
+        message.Message { role: .Tool, parts: [.Result { result: message.ToolResult { call_id: "1", outcome: .Failed, content: "file not found" } }] }
+        message.Message.from_text(.Assistant, "missing")
+    ]
+    let previous = ""
+    for n in 1..=history.len() {
+        let messages = std.json.encode(to_wire_request(request_of(history[0..n])).messages)
+        let open = messages[0..messages.len() - 1].clone()
+        assert open.starts_with(previous)
+        previous = move open
+    }
+}
+
+test "text is streamed and the key goes to the transport" {
+    provide { Transport.Canned(200, ["data: [DONE]\n\n"]), Client("http://x", "secret") } {
+        let _ = agent.Model.stream(request_of([]), { _text => () })?
+        assert Transport.TestLog.sent()[0].starts_with("http://x secret {")
+    }
+    let streamed = stream(200, [
+        ": OPENROUTER PROCESSING\n\n"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\nda"
+        "ta: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\r\n\r\n"
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":5,\"cache_write_tokens\":1}}}\n\n"
+        "data: [DONE]\n\n"
+    ])
+    assert streamed.deltas == ["Hel", "lo"]
+    let .Ok(done) = streamed.result else { assert false; return }
+    assert done == agent.Completion {
+        message: message.Message.from_text(.Assistant, "Hello")
+        finish: .Stop
+        usage: agent.Usage { input: 9, output: 2, cached: 5, cache_write: 1 }
+    }
+}
+
+test "a recorded reply gives both tool calls" {
+    let recorded = provide { std.sys.SystemFs } { std.sys.Fs.read_text("pkg/openrouter/testdata/tool_calls.sse")? }
+    let streamed = stream(200, [recorded])
+    let .Ok(done) = streamed.result else { assert false; return }
+    assert streamed.deltas.is_empty()
+    assert done.message.tool_calls() == [
+        message.ToolCall { id: "gCt46tRve", name: "read_file", args: r#"{"path": "a.txt"}"# }
+        message.ToolCall { id: "nyA1LjbpR", name: "read_file", args: r#"{"path": "b.txt"}"# }
+    ]
+    assert done.finish == .Tools
+    assert done.usage.total() == 101
+    assert done.usage.cost == 0.0000255
+}
+
+test "failures keep their kind" {
+    let partial = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n"
+    assert error_kind(401, [r#"{"error":{"code":401,"message":"no key"}}"#]) == .Some(.Unauthorized)
+    assert error_kind(502, ["<html>bad gateway</html>"]) == .Some(.Unavailable)
+    assert error_kind(200, [partial.clone(), "data: {\"error\":{\"code\":429,\"message\":\"slow down\"},\"choices\":[]}\n\n"]) == .Some(.RateLimited)
+    assert error_kind(200, [partial]) == .Some(.Unavailable)
+    assert error_kind(200, ["data: nonsense\n\n"]) == .Some(.Unavailable)
+    assert error_kind(0, []) == .Some(.Unavailable)
+}
+
+test "a tool call without an id is refused" {
+    let nameless = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"read_file\"}}]}}]}\n\ndata: [DONE]\n\n"
+    assert error_kind(200, [nameless]) == .Some(.Unavailable)
+}
+
+priv fn kind_of(status: u64, code: str) -> agent.ModelError.Kind {
+    to_error(status, WireError { code: code.clone() }).kind
+}
+
+test "status codes become error kinds" {
+    assert kind_of(402, "402") == .OutOfCredit
+    assert kind_of(404, "404") == .Invalid
+    assert kind_of(408, "408") == .Unavailable
+    assert kind_of(200, "429") == .RateLimited
+    assert kind_of(200, "\"server_error\"") == .Unavailable
+    assert kind_of(200, "null") == .Unavailable
+}
+
+test "finish reasons are translated" {
+    assert to_finish("stop") == .Stop
+    assert to_finish("tool_calls") == .Tools
+    assert to_finish("length") == .Length
+    assert to_finish("content_filter") == .Filtered
+    assert to_finish("new") == .Unknown
+}
+
+test "events follow the event stream format" {
+    let s = EventStream {}
+    let events = feed(mut s, std.bytes.of_str(": note\n\ndata: one\n\nevent: x\r\ndata: two\r\ndata: three\r\n\r\ndata:[DONE]"))?
+    assert events == ["one", "two\nthree"]
+    assert end_of_events(mut s) == .Some("[DONE]")
+}
+
+test "a line has a maximum length" {
+    let s = EventStream {}
+    let _ = feed(mut s, std.bytes.of_str(std.text.repeat("a", MAX_LINE)))?
+    assert (try feed(mut s, std.bytes.of_str("a"))).is_err()
+}
