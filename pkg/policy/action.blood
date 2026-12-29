@@ -1,0 +1,33 @@
+namespace policy
+
+@derive(Copy, Eq, Show, Hash)
+pub enum Action { ReadFile, WriteFile, Inspect, Execute, Remember, ReadSkill, Delegate }
+
+pub fn Action.name(action: Action) -> str {
+    match action {
+        .ReadFile => "fs.read"
+        .WriteFile => "fs.write"
+        .Inspect => "exec.read"
+        .Execute => "exec.run"
+        .Remember => "memory.write"
+        .ReadSkill => "skill.read"
+        .Delegate => "agent.explore"
+    }
+}
+
+pub fn Action.from_name(name: str) -> Option<Action> {
+    match name {
+        "fs.read" => .Some(.ReadFile)
+        "fs.write" => .Some(.WriteFile)
+        "exec.read" => .Some(.Inspect)
+        "exec.run" => .Some(.Execute)
+        "memory.write" => .Some(.Remember)
+        "skill.read" => .Some(.ReadSkill)
+        "agent.explore" => .Some(.Delegate)
+        _ => .None
+    }
+}
+
+pub fn Action.is_on_file(action: Action) -> bool {
+    action is .ReadFile | .WriteFile
+}

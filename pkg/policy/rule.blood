@@ -1,0 +1,61 @@
+namespace policy
+
+@derive(Copy, Eq, Show)
+pub enum Effect { Deny, Ask, Allow }
+
+pub fn Effect.from_name(name: str) -> Option<Effect> {
+    match name {
+        "deny" => .Some(.Deny)
+        "ask" => .Some(.Ask)
+        "allow" => .Some(.Allow)
+        _ => .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct Request {
+    pub action: Action
+    pub resource: str
+}
+
+@derive(Eq, Show)
+pub struct Rule {
+    pub id: str
+    pub effect: Effect
+    pub actions: Vec<Action>
+    pub pattern: str
+}
+
+@derive(Eq, Show)
+pub struct InvalidRule {
+    pub id: str
+    pub reason: str
+}
+
+priv fn validate(rule: Rule) fails { InvalidRule } {
+    if rule.id.is_empty() { fail InvalidRule { id: "", reason: "the id is empty" } }
+    if rule.actions.is_empty() { fail InvalidRule { id: rule.id.clone(), reason: "no action" } }
+    if rule.pattern.is_empty() { fail InvalidRule { id: rule.id.clone(), reason: "no pattern" } }
+    if rule.pattern == "*" { return }
+    let on_files: u64 = 0
+    for action in rule.actions {
+        if action.is_on_file() { on_files += 1 }
+    }
+    if on_files == 0 { return }
+    if on_files < rule.actions.len() {
+        fail InvalidRule { id: rule.id.clone(), reason: "files need their own rules" }
+    }
+    if !glob_is_valid(rule.pattern) {
+        fail InvalidRule { id: rule.id.clone(), reason: "invalid pattern ${rule.pattern}" }
+    }
+}
+
+priv fn matches(rule: Rule, request: Request) -> bool {
+    if !rule.actions.contains(request.action) { return false }
+    if rule.pattern == "*" { return true }
+    if !request.action.is_on_file() { return rule.pattern == request.resource }
+    for segment in request.resource.split("/") {
+        if glob_matches(rule.pattern, segment) { return true }
+    }
+    false
+}

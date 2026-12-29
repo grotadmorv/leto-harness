@@ -1,0 +1,43 @@
+namespace policy
+
+priv fn glob_is_valid(pattern: str) -> bool {
+    if pattern.is_empty() { return false }
+    for reserved in ["/", "[", "]", "\\"] {
+        if pattern.contains(reserved) { return false }
+    }
+    true
+}
+
+priv fn glob_matches(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let star: Option<u64> = .None
+    let resume: u64 = 0
+    while n < name.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            star = .Some(p)
+            resume = n
+            p += 1
+        } else if p < pattern.len() && pattern.byte(p) == '?' {
+            p += 1
+            n = next_char(name, n)
+        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
+            p += 1
+            n += 1
+        } else if star is .Some(at) {
+            resume += 1
+            p = at + 1
+            n = resume
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' { p += 1 }
+    p == pattern.len()
+}
+
+priv fn next_char(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}

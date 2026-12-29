@@ -1,0 +1,50 @@
+namespace policy
+
+@derive(Eq, Show)
+pub struct Decision {
+    pub effect: Effect
+    pub rule: str
+}
+
+@derive(Eq, Show)
+pub struct Engine { priv layers: Vec<Vec<Rule>> }
+
+pub fn Engine.new(rules: [Rule]) -> Engine fails { InvalidRule } {
+    Engine { layers: [] }.override_with(rules)?
+}
+
+pub fn Engine.override_with(engine: Engine, rules: [Rule]) -> Engine fails { InvalidRule } {
+    let seen: Set<str> = Set.new()
+    for layer in engine.layers {
+        for rule in layer { let _ = seen.insert(rule.id.clone()) }
+    }
+    for rule in rules {
+        validate(rule)?
+        if !seen.insert(rule.id.clone()) {
+            fail InvalidRule { id: rule.id.clone(), reason: "the id is used twice" }
+        }
+    }
+    let layers: Vec<Vec<Rule>> = [rules.to_vec()]
+    for layer in engine.layers { layers.push(layer.clone()) }
+    Engine { layers }
+}
+
+pub fn Engine.decide(engine: Engine, request: Request) -> Decision {
+    for layer in engine.layers {
+        if find(layer, .Deny, request) is .Some(rule) { return Decision { effect: .Deny, rule } }
+    }
+    let softer: Vec<Effect> = [.Ask, .Allow]
+    for layer in engine.layers {
+        for effect in softer {
+            if find(layer, effect, request) is .Some(rule) { return Decision { effect, rule } }
+        }
+    }
+    Decision { effect: .Deny, rule: "default" }
+}
+
+priv fn find(rules: [Rule], effect: Effect, request: Request) -> Option<str> {
+    for rule in rules {
+        if rule.effect == effect && matches(rule, request) { return .Some(rule.id.clone()) }
+    }
+    .None
+}
