@@ -1,0 +1,40 @@
+namespace config
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+pub fn project_rules(config_dir: str, workspace: str) -> Vec<policy.Rule> needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let dir = std.path.join(config_dir, "leto")
+    let file = std.path.join(dir, "policy.json")
+    check_out_of_reach(workspace, [config_dir.clone(), dir, file.clone()])?
+    let .Some(raw) = files.read_if_present(file)? else { return [] }
+    let projects = std.json.decode<Map<str, Vec<WireRule>>>(raw) catch {
+        bad => fail Invalid { reason: "$file: $bad" }
+    }
+    let wires = projects.get_cloned(std.sys.Fs.resolve(workspace)?) ?? []
+    let rules: Vec<policy.Rule> = []
+    for wire in wires { rules.push(to_rule(wire)?) }
+    rules
+}
+
+pub fn check_out_of_reach(workspace: str, paths: [str]) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let project = std.sys.Fs.resolve(workspace)?
+    for path in paths {
+        if files.relative_inside(project, std.sys.Fs.resolve(path)?).is_some() {
+            fail Invalid { reason: "$project holds the leto files: start leto from a project folder" }
+        }
+    }
+}
+
+pub fn read_env(path: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let env: Map<str, str> = Map.new()
+    let raw = files.read_if_present(path)? ?? ""
+    for line in raw.lines() {
+        let entry = std.text.strip_prefix(line.trim(), "export ") ?? line.trim()
+        if entry.starts_with("#") { continue }
+        if (try entry.find("=")).ok() is .Some(at) {
+            env.insert(entry[0..at].trim(), text.unquote(entry[at + 1..entry.len()].trim()))
+        }
+    }
+    env
+}

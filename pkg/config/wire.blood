@@ -1,0 +1,24 @@
+namespace config
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct WireRule {
+    id: str
+    effect: str
+    actions: Vec<str>
+    pattern: str
+}
+
+priv fn to_rule(wire: WireRule) -> policy.Rule fails { Invalid } {
+    let .Some(effect) = policy.Effect.from_name(wire.effect) else {
+        fail Invalid { reason: "rule ${wire.id}: unknown effect ${wire.effect}" }
+    }
+    let actions: Vec<policy.Action> = []
+    for name in wire.actions {
+        let .Some(action) = policy.Action.from_name(name) else {
+            fail Invalid { reason: "rule ${wire.id}: unknown action $name" }
+        }
+        actions.push(action)
+    }
+    policy.Rule { id: wire.id.clone(), effect, actions, pattern: wire.pattern.clone() }
+}

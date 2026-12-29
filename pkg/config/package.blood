@@ -1,0 +1,11 @@
+Package {
+    name: "config"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Fs, .Env]
+    deps: [
+        Dep { name: "files" }
+        Dep { name: "policy" }
+        Dep { name: "text" }
+    ]
+}
