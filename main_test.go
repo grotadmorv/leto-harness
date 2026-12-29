@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/grotadmorv/leto-harness/internal/policy"
+	"github.com/grotadmorv/leto-harness/internal/tool"
 )
 
 func TestRulesProtectSecrets(t *testing.T) {
@@ -43,5 +46,36 @@ func TestOnlyWritingCommandsNeedApproval(t *testing.T) {
 		if got := e.Decide(policy.Request{Action: policy.Explore, Resource: command}); got.Effect != policy.Allow {
 			t.Errorf("read-only %q: got %+v", command, got)
 		}
+	}
+}
+
+func TestProjectInstructions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	e, err := policy.New(rules...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := tool.OpenWorkspace(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := projectInstructions(e, w); got != "" || err != nil {
+		t.Errorf("no file: got %q, %v", got, err)
+	}
+	if err := os.WriteFile(".env.dev", []byte("KEY=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".env.dev", "AGENTS.md"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := projectInstructions(e, w); err == nil {
+		t.Errorf("secret sent as instructions: %q", got)
+	}
+	os.Remove("AGENTS.md")
+	if err := os.WriteFile("AGENTS.md", []byte("use tabs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := projectInstructions(e, w); err != nil || !strings.Contains(got, "use tabs") {
+		t.Errorf("got %q, %v", got, err)
 	}
 }
