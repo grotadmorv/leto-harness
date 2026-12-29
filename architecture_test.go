@@ -25,6 +25,7 @@ var allowedImports = map[string][]string{
 	"config":     {"policy"},
 	"prompt":     {"message"},
 	"session":    {"message"},
+	"explore":    {"agent", "message", "policy", "prompt"},
 	"cli":        {"agent", "message", "policy", "prompt"},
 }
 
