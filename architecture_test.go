@@ -22,6 +22,7 @@ var allowedImports = map[string][]string{
 	"openrouter": {"agent", "message"},
 	"config":     {"policy"},
 	"prompt":     {"message"},
+	"session":    {"message"},
 	"cli":        {"agent", "message", "policy", "prompt"},
 }
 
