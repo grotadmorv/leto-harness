@@ -1,0 +1,10 @@
+Package {
+    name: "openrouter"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "agent" }
+        Dep { name: "message" }
+    ]
+}

@@ -1,0 +1,54 @@
+namespace openrouter
+
+priv fn to_wire_request(request: agent.Request) -> WireRequest {
+    let messages: Vec<WireMessage> = []
+    for m in request.messages { push_wire_messages(mut messages, m) }
+    let is_anthropic = request.model.starts_with("anthropic/")
+    WireRequest {
+        session_id: request.session.clone()
+        cache_control: if is_anthropic { .Some(WireCacheControl { kind: "ephemeral" }) } else { .None }
+        model: request.model.clone()
+        messages
+        tools: [to_wire_tool(spec) for spec in request.tools]
+        max_tokens: request.max_tokens
+        stream: true
+    }
+}
+
+priv fn push_wire_messages(mut out: Vec<WireMessage>, m: message.Message) {
+    let results = [to_wire_result(part) for part in m.parts if part is .Result { .. }]
+    let calls = [to_wire_call(call) for call in m.tool_calls()]
+    let text = m.text()
+    if !text.is_empty() || !calls.is_empty() || results.is_empty() {
+        let content: Option<str> = if text.is_empty() && !calls.is_empty() { .None } else { .Some(text) }
+        out.push(WireMessage { role: m.role.name(), content, tool_calls: calls })
+    }
+    for result in move results { out.push(move result) }
+}
+
+priv fn to_wire_tool(spec: agent.ToolSpec) -> WireTool {
+    WireTool {
+        kind: "function"
+        function: WireFunctionSpec {
+            name: spec.name.clone()
+            description: spec.description.clone()
+            parameters: spec.schema.clone()
+        }
+    }
+}
+
+priv fn to_wire_call(call: message.ToolCall) -> WireToolCall {
+    WireToolCall {
+        id: call.id.clone()
+        kind: "function"
+        function: WireFunction { name: call.name.clone(), arguments: call.args.clone() }
+    }
+}
+
+priv fn to_wire_result(part: message.Part) -> WireMessage {
+    let .Result { result } = part else {
+        return WireMessage { role: message.Role.Tool.name(), content: .None }
+    }
+    let content = if result.outcome is .Ok { result.content.clone() } else { "${result.outcome.name()}: ${result.content}" }
+    WireMessage { role: message.Role.Tool.name(), content: .Some(content), tool_call_id: result.call_id.clone() }
+}

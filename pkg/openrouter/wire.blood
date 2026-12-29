@@ -1,0 +1,108 @@
+namespace openrouter
+
+@derive(std.Json)
+priv struct WireRequest {
+    @std.Json(omit_empty) session_id: str
+    @std.Json(omit_empty) cache_control: Option<WireCacheControl>
+    model: str
+    messages: Vec<WireMessage>
+    @std.Json(omit_empty) tools: Vec<WireTool>
+    max_tokens: u64
+    stream: bool
+}
+
+@derive(std.Json)
+priv struct WireCacheControl {
+    @std.Json(rename: "type") kind: str
+}
+
+@derive(std.Json)
+priv struct WireMessage {
+    role: str
+    content: Option<str>
+    @std.Json(omit_empty) tool_calls: Vec<WireToolCall> = []
+    @std.Json(omit_empty) tool_call_id: str = ""
+}
+
+@derive(std.Json)
+priv struct WireTool {
+    @std.Json(rename: "type") kind: str
+    function: WireFunctionSpec
+}
+
+@derive(std.Json)
+priv struct WireFunctionSpec {
+    name: str
+    description: str
+    @std.Json(raw) parameters: str
+}
+
+@derive(std.Json)
+priv struct WireToolCall {
+    id: str
+    @std.Json(rename: "type") kind: str
+    function: WireFunction
+}
+
+@derive(std.Json)
+priv struct WireFunction {
+    name: str
+    arguments: str
+}
+
+@derive(std.Json)
+priv struct WireChunk {
+    choices: Option<Vec<WireChoice>> = .None
+    usage: Option<WireUsage> = .None
+    error: Option<WireError> = .None
+}
+
+@derive(std.Json)
+priv struct WireChoice {
+    delta: Option<WireDelta> = .None
+    finish_reason: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct WireDelta {
+    content: Option<str> = .None
+    tool_calls: Option<Vec<WireToolCallDelta>> = .None
+}
+
+@derive(std.Json)
+priv struct WireToolCallDelta {
+    index: u64 = 0
+    id: Option<str> = .None
+    function: Option<WireFunctionDelta> = .None
+}
+
+@derive(std.Json)
+priv struct WireFunctionDelta {
+    name: Option<str> = .None
+    arguments: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct WireUsage {
+    prompt_tokens: u64 = 0
+    completion_tokens: u64 = 0
+    cost: Option<f64> = .None
+    prompt_tokens_details: Option<WireTokenDetails> = .None
+}
+
+@derive(Copy, std.Json)
+priv struct WireTokenDetails {
+    cached_tokens: Option<u64> = .None
+    cache_write_tokens: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct WireErrorBody {
+    error: WireError
+}
+
+@derive(std.Json)
+priv struct WireError {
+    @std.Json(raw) code: str = "null"
+    message: str = ""
+}

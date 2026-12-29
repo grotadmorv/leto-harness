@@ -1,0 +1,42 @@
+namespace openrouter
+
+priv fn to_finish(reason: str) -> agent.Finish {
+    match reason {
+        "stop" => .Stop
+        "length" => .Length
+        "tool_calls" => .Tools
+        "content_filter" => .Filtered
+        _ => .Unknown
+    }
+}
+
+priv fn to_usage(usage: WireUsage) -> agent.Usage {
+    let details = usage.prompt_tokens_details ?? WireTokenDetails {}
+    agent.Usage {
+        input: usage.prompt_tokens
+        output: usage.completion_tokens
+        cached: details.cached_tokens ?? 0
+        cache_write: details.cache_write_tokens ?? 0
+        cost: usage.cost ?? 0.0
+    }
+}
+
+priv fn to_error(status: u64, error: WireError) -> agent.ModelError {
+    let code = if status == 200 { std.num.parse_u64(error.code) ?? 0 } else { status }
+    let kind: agent.ModelError.Kind = match code {
+        401 | 403 => .Unauthorized
+        402 => .OutOfCredit
+        429 => .RateLimited
+        408 => .Unavailable
+        _ => if code >= 400 && code < 500 { .Invalid } else { .Unavailable }
+    }
+    agent.ModelError { kind, reason: error.message.clone() }
+}
+
+priv fn to_status_error(status: u64, body: [u8]) -> agent.ModelError {
+    let decoded = try std.json.decode_bytes<WireErrorBody>(body)
+    match decoded {
+        .Ok(found) => to_error(status, found.error)
+        .Err(_) => to_error(status, WireError { message: "HTTP status $status" })
+    }
+}
