@@ -1,0 +1,42 @@
+namespace skill
+
+priv struct Document {
+    fields: Map<str, str>
+    body: str
+}
+
+priv fn parse(raw: str) -> Option<Document> {
+    let content = (std.text.strip_prefix(raw, "\u{feff}") ?? raw).replace("\r\n", "\n")
+    if !content.starts_with("---\n") { return .None }
+    let close = "\n---\n"
+    let .Ok(end) = try content.find_from(close, 3) else { return .None }
+    let header = if end < 4 { "" } else { content[4..end].clone() }
+    .Some(Document { fields: fields_of(header), body: content[end + close.len()..content.len()].trim() })
+}
+
+priv fn fields_of(header: str) -> Map<str, str> {
+    let fields: Map<str, str> = Map.new()
+    let key = ""
+    for line in header.split("\n") {
+        if line.starts_with(" ") || line.starts_with("\t") {
+            let before = fields.get_cloned(key) ?? ""
+            fields.insert(key.clone(), "$before ${line.trim()}".trim())
+            continue
+        }
+        let colon = (try line.find(":")).ok()
+        if colon is .Some(at) && !line.starts_with("#") {
+            key = line[0..at].trim()
+            fields.insert(key.clone(), scalar(line[at + 1..line.len()].trim()))
+        } else {
+            key = ""
+        }
+    }
+    fields
+}
+
+priv fn scalar(value: str) -> str {
+    match value {
+        ">" | "|" | ">-" | "|-" => ""
+        _ => value.clone()
+    }
+}

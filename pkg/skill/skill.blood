@@ -1,0 +1,81 @@
+namespace skill
+
+priv const MAX_FILE: u64 = 16_384
+priv const MAX_NAME: u64 = 64
+priv const MAX_DESCRIPTION: u64 = 160
+priv const MAX_INDEX: u64 = 2_048
+
+@derive(Eq, Show)
+pub struct Skill {
+    pub name: str
+    pub description: str
+    pub body: str
+}
+
+@derive(Eq, Show)
+priv struct Invalid { reason: str }
+
+pub struct Loaded {
+    pub skills: Vec<Skill> = []
+    pub problems: Vec<str> = []
+}
+
+pub fn load(dir: str) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError } {
+    let loaded = Loaded {}
+    if !std.sys.Fs.exists(dir)? { return loaded }
+    for entry in std.sys.Fs.list(dir)? {
+        let file = "$dir/${entry.name}/SKILL.md"
+        if !(std.sys.Fs.exists(file) ?? false) { continue }
+        match try read(file, entry.name) {
+            .Ok(skill) => loaded.skills.push(skill.clone())
+            .Err(invalid) => loaded.problems.push("skill ${entry.name} skipped: ${invalid.reason}")
+        }
+    }
+    loaded
+}
+
+pub fn index(skills: [Skill]) -> str {
+    let out = ""
+    for skill in skills {
+        let line = "- ${skill.name}: ${text.shorten(skill.description, MAX_DESCRIPTION, "…")}\n"
+        if out.len() + line.len() > MAX_INDEX { line = "- ${skill.name}\n" }
+        out.push(line)
+    }
+    out
+}
+
+priv fn read(file: str, folder: str) -> Skill needs { std.sys.Fs } fails { Invalid } {
+    let raw = try {
+        let stat = std.sys.Fs.stat(std.sys.Fs.resolve(file)?)?
+        if !(stat.kind is .File) || stat.len > MAX_FILE { fail Invalid { reason: "SKILL.md must be a file of 16 KiB at most" } }
+        std.sys.Fs.read_text(file)?
+    } catch {
+        std.sys.IoError { kind, path } => fail Invalid { reason: files.explain(std.sys.IoError { kind, path: path.clone() }) }
+        std.Malformed { .. } => fail Invalid { reason: "SKILL.md is not a text file" }
+        Invalid { reason } => fail Invalid { reason: reason.clone() }
+    }
+    let .Some(document) = parse(raw) else { fail Invalid { reason: "the header between --- lines is missing" } }
+    let skill = Skill {
+        name: text.unquote(document.fields.get_cloned("name") ?? "")
+        description: text.unquote(document.fields.get_cloned("description") ?? "")
+        body: document.body.clone()
+    }
+    if skill.name != folder || !is_valid_name(skill.name) {
+        fail Invalid { reason: "name ${skill.name} must match its folder and use a-z, 0-9 and single hyphens" }
+    }
+    if skill.description.is_empty() { fail Invalid { reason: "description is missing" } }
+    if skill.body.is_empty() { fail Invalid { reason: "instructions are missing" } }
+    skill
+}
+
+priv fn is_valid_name(name: str) -> bool {
+    if name.len() > MAX_NAME { return false }
+    for word in name.split("-") {
+        if word.is_empty() { return false }
+        for i in 0..word.len() {
+            let b = word.byte(i)
+            if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) { return false }
+        }
+    }
+    true
+}

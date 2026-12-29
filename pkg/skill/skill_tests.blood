@@ -1,0 +1,36 @@
+namespace skill
+
+priv fn write(name: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/skills/$name")?
+    std.sys.write_text("/skills/$name/SKILL.md", content)?
+}
+
+test "valid skills are loaded and problems are named" {
+    provide { std.sys.MemFs } {
+        assert load("/skills")?.skills.is_empty()
+        write("commit", "---\nname: commit\ndescription: Write: a message\nmetadata:\n  author: me\n---\n# Steps\n---\nend\n")?
+        write("deploy", "\u{feff}---\r\nname: \"deploy\"\r\ndescription: >\r\n  Ship it,\r\n  carefully\r\n---\r\nGo\r\n")?
+        write("no-header", "# hello")?
+        write("not-closed", "---\nname: not-closed\ndescription: x\n")?
+        write("other", "---\nname: another\ndescription: x\n---\nbody")?
+        write("Upper", "---\nname: Upper\ndescription: x\n---\nbody")?
+        write("no-description", "---\nname: no-description\n---\nbody")?
+        write("no-body", "---\nname: no-body\ndescription: x\n---\n")?
+        write("too-big", "---\nname: too-big\ndescription: x\n---\n${std.text.repeat("x", MAX_FILE)}")?
+        std.sys.Fs.make_dir_all("/skills/empty")?
+        let loaded = load("/skills")?
+        assert loaded.skills == [
+            Skill { name: "commit", description: "Write: a message", body: "# Steps\n---\nend" }
+            Skill { name: "deploy", description: "Ship it, carefully", body: "Go" }
+        ]
+        assert loaded.problems.len() == 7
+    }
+}
+
+test "the index stays small" {
+    let skills = [Skill { name: "skill-$i", description: std.text.repeat("é", 500), body: "x" } for i in 0..40]
+    let got = index(skills)
+    assert got.len() <= MAX_INDEX + 40 * 20
+    assert std.text.count(got, "\n") == 40
+    assert index([]) == ""
+}
