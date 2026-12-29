@@ -135,9 +135,9 @@ func (p probeTool) Plan(args string) (Operation, error) {
 	}, nil
 }
 
-type approverFunc func(Approval) (bool, error)
+type approverFunc func(Approval) (Answer, error)
 
-func (f approverFunc) Approve(_ context.Context, r Approval) (bool, error) { return f(r) }
+func (f approverFunc) Approve(_ context.Context, r Approval) (Answer, error) { return f(r) }
 
 func final() Completion {
 	return Completion{Message: message.NewText(message.Assistant, "done"), Finish: FinishStop}
@@ -195,7 +195,7 @@ func TestWritesRunAlone(t *testing.T) {
 		probeTool{"write", policy.WriteFile, false, run},
 		probeTool{"read", policy.ReadFile, true, run},
 	}
-	a.Approver = approverFunc(func(Approval) (bool, error) { return true, nil })
+	a.Approver = approverFunc(func(Approval) (Answer, error) { return AllowOnce, nil })
 	if _, err := a.Run(t.Context(), question, ignore); err != nil {
 		t.Fatal(err)
 	}
@@ -210,12 +210,15 @@ func TestApproval(t *testing.T) {
 		want     message.Outcome
 		err      error
 	}{
-		"accepted": {approverFunc(func(r Approval) (bool, error) {
-			return r.Tool == "write" && r.Access.Resource == "a" && r.Preview == "preview a", nil
+		"accepted": {approverFunc(func(r Approval) (Answer, error) {
+			if r.Tool == "write" && r.Access.Resource == "a" && r.Preview == "preview a" {
+				return AllowOnce, nil
+			}
+			return Refuse, nil
 		}), message.OK, nil},
-		"refused":   {approverFunc(func(Approval) (bool, error) { return false, nil }), message.Denied, nil},
-		"closed":    {approverFunc(func(Approval) (bool, error) { return true, io.EOF }), "", ErrNoApproval},
-		"cancelled": {approverFunc(func(Approval) (bool, error) { return true, context.Canceled }), "", context.Canceled},
+		"refused":   {approverFunc(func(Approval) (Answer, error) { return Refuse, nil }), message.Denied, nil},
+		"closed":    {approverFunc(func(Approval) (Answer, error) { return AllowOnce, io.EOF }), "", ErrNoApproval},
+		"cancelled": {approverFunc(func(Approval) (Answer, error) { return AllowOnce, context.Canceled }), "", context.Canceled},
 		"nobody":    {nil, "", ErrNoApproval},
 	} {
 		a, m, _ := newAgent(t, calls(message.ToolCall{ID: "1", Name: "write", Args: "a"}), final())
@@ -238,5 +241,25 @@ func TestApproval(t *testing.T) {
 		if got := m.requests[1].Messages[2].Parts[0].(message.ToolResult); got.Outcome != c.want {
 			t.Errorf("%s: got %+v", name, got)
 		}
+	}
+}
+
+func TestSessionApprovalCoversTheSameRequestOnly(t *testing.T) {
+	write := func(id, args string) message.ToolCall {
+		return message.ToolCall{ID: id, Name: "write", Args: args}
+	}
+	a, _, _ := newAgent(t, calls(write("1", "a"), write("2", "a"), write("3", "b")), calls(write("4", "a")), final())
+	runs := 0
+	a.Tools = []Tool{probeTool{"write", policy.WriteFile, false, func() error { runs++; return nil }}}
+	var asked []string
+	a.Approver = approverFunc(func(r Approval) (Answer, error) {
+		asked = append(asked, r.Access.Resource)
+		return AllowSession, nil
+	})
+	if _, err := a.Run(t.Context(), question, ignore); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"a", "b"}) || runs != 4 {
+		t.Errorf("asked %v, ran %d times", asked, runs)
 	}
 }

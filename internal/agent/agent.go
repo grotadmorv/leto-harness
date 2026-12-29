@@ -30,8 +30,16 @@ type Operation struct {
 }
 
 type Approver interface {
-	Approve(ctx context.Context, req Approval) (bool, error)
+	Approve(ctx context.Context, req Approval) (Answer, error)
 }
+
+type Answer int
+
+const (
+	Refuse Answer = iota
+	AllowOnce
+	AllowSession
+)
 
 type Approval struct {
 	Tool    string
@@ -53,6 +61,7 @@ type Agent struct {
 	Tools     []Tool
 	Policy    *policy.Engine
 	Approver  Approver
+	granted   map[policy.Request]bool
 	Limits    Limits
 }
 
@@ -181,14 +190,24 @@ func (a *Agent) authorize(ctx context.Context, c message.ToolCall) (func(context
 	case policy.Allow:
 		return op.Run, message.ToolResult{}, nil
 	case policy.Ask:
+		if a.granted[op.Access] {
+			return op.Run, message.ToolResult{}, nil
+		}
 		if a.Approver == nil {
 			return nil, message.ToolResult{}, fmt.Errorf("%w: %s on %s", ErrNoApproval, op.Access.Action, op.Access.Resource)
 		}
-		ok, err := a.Approver.Approve(ctx, Approval{Tool: c.Name, Access: op.Access, Preview: op.Preview})
+		answer, err := a.Approver.Approve(ctx, Approval{Tool: c.Name, Access: op.Access, Preview: op.Preview})
 		if err != nil {
 			return nil, message.ToolResult{}, fmt.Errorf("%w: %w", ErrNoApproval, err)
 		}
-		if !ok {
+		switch answer {
+		case AllowOnce:
+		case AllowSession:
+			if a.granted == nil {
+				a.granted = map[policy.Request]bool{}
+			}
+			a.granted[op.Access] = true
+		default:
 			return stop(message.Denied, "the user refused %s on %s, do not retry", op.Access.Action, op.Access.Resource)
 		}
 		return op.Run, message.ToolResult{}, nil
