@@ -30,9 +30,50 @@ func TestToWireRequestRejectsUnknownRole(t *testing.T) {
 	}
 }
 
+func TestToWireRequestWithTools(t *testing.T) {
+	wire, err := toWireRequest(agent.Request{
+		Model:     "a/b",
+		MaxTokens: 50,
+		Tools:     []agent.ToolSpec{{Name: "read_file", Description: "d", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Messages: []message.Message{
+			{Role: message.Assistant, Parts: []message.Part{
+				message.ToolCall{ID: "1", Name: "read_file", Args: `{"path":"a"}`},
+				message.ToolCall{ID: "2", Name: "read_file", Args: `{"path":"b"}`},
+			}},
+			{Role: message.Tool, Parts: []message.Part{
+				message.ToolResult{CallID: "1", Outcome: message.OK, Content: "A"},
+				message.ToolResult{CallID: "2", Outcome: message.Denied, Content: "secret"},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(wire)
+	want := `{"model":"a/b","messages":[` +
+		`{"role":"assistant","content":null,"tool_calls":[` +
+		`{"id":"1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}},` +
+		`{"id":"2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b\"}"}}]},` +
+		`{"role":"tool","content":"A","tool_call_id":"1"},` +
+		`{"role":"tool","content":"denied: secret","tool_call_id":"2"}],` +
+		`"tools":[{"type":"function","function":{"name":"read_file","description":"d","parameters":{"type":"object"}}}],` +
+		`"max_tokens":50,"stream":true}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestToolCallsRejectsMissingID(t *testing.T) {
+	calls := toolCalls{}
+	calls.add(wireToolCallDelta{Function: wireFunction{Name: "read_file"}})
+	if _, err := calls.parts(); err == nil {
+		t.Error("a tool call without id was accepted")
+	}
+}
+
 func TestToFinish(t *testing.T) {
 	for in, want := range map[string]agent.Finish{
-		"stop": agent.FinishStop, "length": agent.FinishLength,
+		"stop": agent.FinishStop, "tool_calls": agent.FinishTools, "length": agent.FinishLength,
 		"content_filter": agent.FinishFiltered, "": agent.FinishUnknown, "new": agent.FinishUnknown,
 	} {
 		if got := toFinish(in); got != want {

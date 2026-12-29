@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -56,6 +57,27 @@ func TestStream(t *testing.T) {
 	}
 	if want := (agent.Usage{Input: 9, Output: 2, Cached: 5, CacheWrite: 1}); got.Usage != want {
 		t.Errorf("usage = %+v, want %+v", got.Usage, want)
+	}
+}
+
+func TestStreamToolCalls(t *testing.T) {
+	recorded, err := os.ReadFile("testdata/tool_calls.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := stream(t, t.Context(), reply(200, string(recorded)), func(s string) { t.Errorf("unexpected delta %q", s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []message.ToolCall{
+		{ID: "gCt46tRve", Name: "read_file", Args: `{"path": "a.txt"}`},
+		{ID: "nyA1LjbpR", Name: "read_file", Args: `{"path": "b.txt"}`},
+	}
+	if calls := got.Message.ToolCalls(); !slices.Equal(calls, want) {
+		t.Errorf("calls = %+v, want %+v", calls, want)
+	}
+	if got.Finish != agent.FinishTools || got.Usage.Total() != 101 || got.Usage.Cost != 0.0000255 {
+		t.Errorf("completion = %+v", got)
 	}
 }
 
