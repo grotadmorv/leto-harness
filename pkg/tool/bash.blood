@@ -1,0 +1,43 @@
+namespace tool
+
+priv const MAX_COMMAND: u64 = 16_384
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct BashArgs {
+    command: str
+    write: bool = false
+}
+
+priv fn bash_spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: "bash"
+        description: "Run a shell command in the workspace (Alpine busybox sh, no network, no git). GNU-only options such as find -printf do not exist: use stat -c, wc, awk. Files are read-only unless write is true. State is not kept between calls."
+        schema: r#"{"type":"object","properties":{"command":{"type":"string"},"write":{"type":"boolean","description":"true only to change files, the user must approve"}},"required":["command"]}"#
+    }
+}
+
+priv fn prepare_bash(args: str) -> Prepared fails { agent.ToolError } {
+    let given = std.json.decode<BashArgs>(args) catch { bad => fail invalid(bad) }
+    if given.command.trim().is_empty() { fail refusal("command is required") }
+    if given.command.len() > MAX_COMMAND { fail refusal("command is larger than 16 KiB") }
+    check_text(given.command)?
+    let action: policy.Action = if given.write { .Execute } else { .Inspect }
+    Prepared {
+        plan: agent.Plan { access: access(action, given.command) }
+        job: .Bash { command: given.command.clone(), write: given.write }
+    }
+}
+
+priv fn run_bash(command: str, write: bool) -> str needs { sandbox.Shell, agent.Interrupt } fails { agent.ToolError } {
+    let result = sandbox.Shell.exec(command, write, { => agent.Interrupt.is_requested() }) catch {
+        sandbox.Broken { reason } => fail refusal(reason)
+    }
+    report(result)
+}
+
+priv fn report(result: sandbox.Result) -> str {
+    if !result.stopped.is_empty() { return "${result.output}\n[stopped: ${result.stopped}]" }
+    if result.exit_code != 0 { return "${result.output}\n[exit ${result.exit_code}]" }
+    if result.output.is_empty() { "[no output]" } else { result.output.clone() }
+}

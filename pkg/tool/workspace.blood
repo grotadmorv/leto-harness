@@ -1,0 +1,86 @@
+namespace tool
+
+priv const MAX_FILE: u64 = 1_048_576
+priv const FILE_MODE: u32 = 0o644
+
+@derive(Eq, Show)
+pub struct Workspace { priv dir: str }
+
+pub fn Workspace.open(dir: str) -> Workspace needs { std.sys.Fs } fails { std.sys.IoError } {
+    Workspace { dir: std.sys.Fs.resolve(dir)? }
+}
+
+pub fn Workspace.dir(w: Workspace) -> str { w.dir.clone() }
+
+pub fn Workspace.locate(w: Workspace, name: str) -> str needs { std.sys.Fs } fails { agent.ToolError } {
+    if name.is_empty() { fail refusal("path is required") }
+    let path = std.path.normalize(if name.starts_with("/") { name.clone() } else { "${w.dir}/$name" })
+    let _ = relative(w, path)?
+    let real = std.sys.Fs.resolve(path) catch { _ => fail refusal("path cannot be resolved") }
+    relative(w, real)?
+}
+
+pub fn Workspace.exists(w: Workspace, name: str) -> bool needs { std.sys.Fs } { !is_missing(path_of(w, name)) }
+
+pub fn Workspace.read(w: Workspace, name: str) -> str needs { std.sys.Fs } fails { agent.ToolError } {
+    let path = path_of(w, name)
+    if is_missing(path) { fail refusal("file not found") }
+    let bytes = try { read_regular(path)? } catch {
+        std.sys.IoError { kind, .. } => fail refusal("cannot read file: ${kind.message()}")
+        agent.ToolError { reason, .. } => fail refusal(reason)
+    }
+    let text = std.text.from_utf8(bytes) catch { _ => fail refusal("not a text file") }
+    if text.contains("\0") { fail refusal("not a text file") }
+    text
+}
+
+pub fn Workspace.create(w: Workspace, name: str, content: str) needs { std.sys.Fs } fails { agent.ToolError } {
+    let path = path_of(w, name)
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? w.dir)?
+        write_new(path, content)?
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => fail refusal("file already exists")
+        std.sys.IoError { kind, .. } => fail refusal("cannot create file: ${kind.message()}")
+    }
+}
+
+pub fn Workspace.replace(w: Workspace, name: str, content: str) needs { std.sys.Fs } fails { agent.ToolError } {
+    std.sys.Fs.write(path_of(w, name), std.bytes.of_str(content)) catch {
+        std.sys.IoError { kind, .. } => fail refusal("cannot replace file: ${kind.message()}")
+    }
+}
+
+priv fn read_regular(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, agent.ToolError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail refusal("not a regular file") }
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut bytes)? > 0 {
+        if bytes.len() > MAX_FILE { fail refusal("file is larger than 1 MiB") }
+    }
+    bytes.view_of().to_vec()
+}
+
+priv fn write_new(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, FILE_MODE)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer discard(path)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(content))?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn discard(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) ?? () }
+
+priv fn is_missing(path: str) -> bool needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.stat(path)?; false } catch {
+        std.sys.IoError { kind, .. } => kind is .NotFound
+    }
+}
+
+priv fn relative(w: Workspace, path: str) -> str fails { agent.ToolError } {
+    let .Some(name) = files.relative_inside(w.dir, path) else { fail refusal("path is outside the workspace") }
+    name
+}
+
+priv fn path_of(w: Workspace, name: str) -> str { std.path.join(w.dir, name) }

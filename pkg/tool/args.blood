@@ -1,0 +1,17 @@
+namespace tool
+
+priv fn refusal(reason: str) -> agent.ToolError { agent.ToolError { reason: reason.clone() } }
+
+priv fn invalid(bad: std.json.Bad) -> agent.ToolError { refusal("invalid arguments: $bad") }
+
+priv fn check_text(content: str) fails { agent.ToolError } {
+    if content.len() > MAX_FILE || content.contains("\0") { fail refusal("content must be text of 1 MiB at most") }
+}
+
+priv fn prefix_lines(prefix: str, content: str) -> str {
+    let out = ""
+    for line in content.lines() { out.push("$prefix$line\n") }
+    out
+}
+
+priv fn access(action: policy.Action, resource: str) -> policy.Request { policy.Request { action, resource: resource.clone() } }

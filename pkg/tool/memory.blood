@@ -1,0 +1,35 @@
+namespace tool
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct MemoryArgs {
+    action: str
+    scope: str
+    text: str
+}
+
+priv fn memory_spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: "memory"
+        description: "Add or remove a one-line fact kept for later conversations. Use it when the user asks to remember or forget, or states a lasting preference or project convention. Never for secrets, task progress or what the files already say."
+        schema: r#"{"type":"object","properties":{"action":{"type":"string","enum":["add","remove"]},"scope":{"type":"string","enum":["project","user"],"description":"user: every project"},"text":{"type":"string","description":"the fact, or for remove a part found in one entry"}},"required":["action","scope","text"]}"#
+    }
+}
+
+priv fn prepare_memory(notes: memory.Store, args: str) -> Prepared needs { std.sys.Fs } fails { agent.ToolError } {
+    let given = std.json.decode<MemoryArgs>(args) catch { bad => fail invalid(bad) }
+    let .Some(operation) = memory.Operation.from_name(given.action) else { fail refusal("action must be add or remove") }
+    let .Some(scope) = memory.Scope.from_name(given.scope) else { fail refusal("scope must be project or user") }
+    let change = try { notes.prepare(memory.Change { scope, operation, entry: given.text.clone() })? } catch {
+        memory.Refused { reason } => fail refusal(reason)
+        std.sys.IoError { kind, .. } => fail refusal("cannot read the memory: ${kind.message()}")
+    }
+    Prepared { plan: agent.Plan { access: access(.Remember, change.text()) }, job: .Memory { change } }
+}
+
+priv fn remember(notes: memory.Store, change: memory.Change) needs { std.sys.Fs } fails { agent.ToolError } {
+    try { notes.apply(change)? } catch {
+        memory.Refused { reason } => fail refusal(reason)
+        std.sys.IoError { kind, .. } => fail refusal("cannot save the memory: ${kind.message()}")
+    }
+}

@@ -1,0 +1,190 @@
+namespace tool
+
+priv layer Shell.Fake: sandbox.Shell {
+    fn warm() {}
+
+    fn exec(command: str, writable: bool, _is_cancelled: || -> bool) -> sandbox.Result fails { sandbox.Broken } {
+        sandbox.Result { output: "$command $writable" }
+    }
+}
+
+bundle Fakes = { Shell.Fake, agent.Interrupt.Never }
+
+priv fn populate(base: str) -> Kit needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$base/work"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$base/outside", "private")?
+    std.sys.write_text("$dir/a.txt", "one\ntwo\nthree\n")?
+    std.sys.write_text("$dir/.env", "KEY=1")?
+    std.sys.write_text("$dir/bin", "\0\x01")?
+    std.sys.write_text("$dir/empty", "")?
+    std.sys.write_text("$dir/long", std.text.repeat("x\n", 450))?
+    std.sys.write_text("$dir/wide", std.text.repeat("x", MAX_BYTES + 1))?
+    std.sys.Fs.symlink("../outside", "$dir/escape")?
+    std.sys.Fs.symlink(".env", "$dir/alias")?
+    let workspace = Workspace.open(dir)?
+    Kit {
+        tools: [.ReadFile, .WriteFile, .EditFile, .Bash, .Memory, .Skill]
+        workspace
+        notes: memory.Store.new("$base/memory", dir)
+        skills: [skill.Skill { name: "commit", description: "", body: "steps" }]
+    }
+}
+
+priv fn call(name: str, args: str) -> message.ToolCall { message.ToolCall { id: "1", name: name.clone(), args: args.clone() } }
+
+priv fn run(name: str, args: str) -> str needs { agent.Toolbox } fails { agent.ToolError } {
+    let made = call(name, args)
+    agent.Toolbox.run(made, agent.Toolbox.plan(made)?)?.content
+}
+
+priv fn refuses(name: str, args: str) -> bool needs { agent.Toolbox } { (try run(name, args)).is_err() }
+
+priv fn target(name: str, args: str) -> str needs { agent.Toolbox } fails { agent.ToolError } {
+    agent.Toolbox.plan(call(name, args))?.access.resource
+}
+
+test "files are read by windows" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        let dir = kit.workspace.dir()
+        provide { Local(move kit) } {
+            assert run("read_file", r#"{"path":"a.txt"}"#)? == "lines 1-3 of 3\none\ntwo\nthree\n"
+            assert run("read_file", r#"{"path":"a.txt","start":3}"#)? == "lines 3-3 of 3\nthree\n"
+            assert run("read_file", "{\"path\":\"$dir/a.txt\"}")? == "lines 1-3 of 3\none\ntwo\nthree\n"
+            assert run("read_file", r#"{"path":"empty"}"#)? == "empty file"
+            assert run("read_file", r#"{"path":"long","start":201}"#)? == "lines 201-400 of 450\n${std.text.repeat("x\n", 200)}"
+        }
+    }
+}
+
+test "bad reads are refused" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        provide { Local(move kit) } {
+            for args in [
+                "", "{}", "[]", r#"{"path":"a.txt","start":0}"#, r#"{"path":"a.txt","mode":"w"}"#
+                r#"{"path":"missing"}"#, r#"{"path":"../outside"}"#, r#"{"path":"/etc/passwd"}"#, r#"{"path":"escape"}"#
+                r#"{"path":"."}"#, r#"{"path":"bin"}"#, r#"{"path":"wide"}"#, r#"{"path":"a.txt","start":4}"#
+            ] { assert (args.clone(), refuses("read_file", args)) == (args.clone(), true) }
+        }
+    }
+}
+
+test "the policy sees the real path" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        let dir = kit.workspace.dir()
+        std.sys.Fs.make_dir_all("$dir/.git")?
+        std.sys.Fs.symlink(".git", "$dir/docs")?
+        std.sys.Fs.symlink(".env.prod", "$dir/dangling")?
+        provide { Local(move kit) } {
+            for name in [".env", "alias", "./x/../.env"] { assert target("read_file", "{\"path\":\"$name\"}")? == ".env" }
+            assert target("write_file", r#"{"path":"docs/hooks/x","content":""}"#)? == ".git/hooks/x"
+            assert target("write_file", r#"{"path":"dangling","content":""}"#)? == ".env.prod"
+        }
+    }
+}
+
+test "new files are created inside the workspace only" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        let dir = kit.workspace.dir()
+        std.sys.Fs.symlink("../nowhere", "$dir/dangling")?
+        std.sys.Fs.symlink("..", "$dir/up")?
+        provide { Local(move kit) } {
+            assert run("write_file", r#"{"path":"new/deep/b.txt","content":"hi\n"}"#)? == "created"
+            assert std.sys.Fs.read_text("$dir/new/deep/b.txt")? == "hi\n"
+            for name in ["a.txt", "escape", "dangling", "dangling/x", "up/x", "../x", "/tmp/leto-x", "a.txt/x", "."] {
+                assert (name.clone(), refuses("write_file", "{\"path\":\"$name\",\"content\":\"x\"}")) == (name.clone(), true)
+            }
+            assert std.sys.Fs.read_text("$dir/a.txt")? == "one\ntwo\nthree\n"
+        }
+    }
+}
+
+test "an edit needs exactly one match" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        let dir = kit.workspace.dir()
+        provide { Local(move kit) } {
+            assert run("edit_file", r#"{"path":"a.txt","old":"two","new":"2"}"#)? == "edited"
+            for args in [
+                r#"{"path":"a.txt","old":"absent","new":"x"}"#
+                r#"{"path":"a.txt","old":"\n","new":"x"}"#
+                r#"{"path":"a.txt","old":"","new":"x"}"#
+                r#"{"path":"a.txt","old":"one","new":"one"}"#
+                r#"{"path":"a.txt","old":"one"}"#
+                r#"{"path":"missing","old":"a","new":"b"}"#
+                r#"{"path":"escape","old":"private","new":"public"}"#
+            ] { assert (args.clone(), refuses("edit_file", args)) == (args.clone(), true) }
+            assert std.sys.Fs.read_text("$dir/a.txt")? == "one\n2\nthree\n"
+            assert std.sys.Fs.list(dir)?.len() == 8
+        }
+    }
+}
+
+test "an approval holds only for what was shown" {
+    provide { std.sys.Host, Fakes } {
+        let temp = std.r#test.TempDir.with_prefix("tool")?
+        defer temp.close()?
+        let kit = populate(temp.path())?
+        let dir = kit.workspace.dir()
+        provide { Local(move kit) } {
+            let made = call("edit_file", r#"{"path":"a.txt","old":"two","new":"2"}"#)
+            let approved = agent.Toolbox.plan(made)?
+            assert approved.preview == "- two\n+ 2\n"
+            std.sys.write_text("$dir/a.txt", "changed by hand\n")?
+            assert (try agent.Toolbox.run(made, approved)).is_err()
+            std.sys.Fs.remove("$dir/a.txt")?
+            std.sys.Fs.symlink("long", "$dir/a.txt")?
+            assert (try agent.Toolbox.run(made, approved)).is_err()
+        }
+    }
+}
+
+test "commands are read-only unless asked" {
+    provide { std.sys.MemFs, Fakes } {
+        let kit = Kit { tools: [.Bash], workspace: Workspace { dir: "/work" }, notes: memory.Store.new("/memory", "/work") }
+        provide { Local(move kit) } {
+            assert agent.Toolbox.plan(call("bash", r#"{"command":"ls /tmp\nrm x"}"#))?.access == access(.Inspect, "ls /tmp\nrm x")
+            assert agent.Toolbox.plan(call("bash", r#"{"command":"rm x","write":true}"#))?.access == access(.Execute, "rm x")
+            assert run("bash", r#"{"command":"ls"}"#)? == "ls false"
+            assert run("bash", r#"{"command":"rm x","write":true}"#)? == "rm x true"
+            for args in ["{}", r#"{"command":" "}"#, r#"{"command":"a\u0000b"}"#, r#"{"command":"ls","sudo":true}"#] {
+                assert (args.clone(), refuses("bash", args)) == (args.clone(), true)
+            }
+            assert refuses("read_file", r#"{"path":"a.txt"}"#)
+        }
+    }
+    assert report(sandbox.Result { output: "hi\n" }) == "hi\n"
+    assert report(sandbox.Result {}) == "[no output]"
+    assert report(sandbox.Result { output: "bad", exit_code: 2 }) == "bad\n[exit 2]"
+    assert report(sandbox.Result { output: "a", exit_code: 137, stopped: "too long" }) == "a\n[stopped: too long]"
+}
+
+test "forgetting shows the whole entry first" {
+    provide { std.sys.MemFs, Fakes } {
+        let notes = memory.Store.new("/memory", "/work")
+        let kit = Kit { tools: [.Memory, .Skill], workspace: Workspace { dir: "/work" }, notes: notes.clone(), skills: [skill.Skill { name: "commit", description: "", body: "steps" }] }
+        provide { Local(move kit) } {
+            assert run("memory", r#"{"action":"add","scope":"project","text":"port 9000 is forbidden"}"#)? == "saved"
+            let access = agent.Toolbox.plan(call("memory", r#"{"action":"remove","scope":"project","text":"9000"}"#))?.access
+            assert access == policy.Request { action: .Remember, resource: "project: remove port 9000 is forbidden" }
+            assert !notes.text()?.is_empty()
+            assert refuses("memory", r#"{"action":"replace","scope":"project","text":"x"}"#)
+            assert run("skill", r#"{"name":"commit"}"#)? == "steps"
+            assert refuses("skill", r#"{"name":"../commit"}"#)
+        }
+    }
+}

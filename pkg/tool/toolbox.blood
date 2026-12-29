@@ -1,0 +1,80 @@
+namespace tool
+
+@derive(Copy, Eq, Show)
+pub enum Tool { ReadFile, WriteFile, EditFile, Bash, Memory, Skill }
+
+pub struct Kit {
+    pub tools: Vec<Tool>
+    pub workspace: Workspace
+    pub notes: memory.Store
+    pub skills: Vec<skill.Skill> = []
+}
+
+priv struct Prepared {
+    plan: agent.Plan
+    job: Job
+}
+
+priv enum Job {
+    ReadFile { path: str, start: u64 }
+    WriteFile { path: str, content: str }
+    EditFile { path: str, old: str, new: str }
+    Bash { command: str, write: bool }
+    Memory { change: memory.Change }
+    Skill { body: str }
+}
+
+pub layer Local(move kit: Kit): agent.Toolbox needs { std.sys.Fs, sandbox.Shell, agent.Interrupt } {
+    fn specs() -> Vec<agent.ToolSpec> { [spec_of(t) for t in kit.tools] }
+
+    fn plan(call: message.ToolCall) -> agent.Plan fails { agent.ToolError } { prepare(kit, call)?.plan }
+
+    fn run(call: message.ToolCall, approved: agent.Plan) -> agent.Output fails { agent.ToolError } {
+        let ready = prepare(kit, call)?
+        if ready.plan != approved { fail refusal("the target changed since it was approved") }
+        agent.Output { content: perform(kit, ready.job)? }
+    }
+}
+
+priv fn spec_of(t: Tool) -> agent.ToolSpec {
+    match t {
+        .ReadFile => read_file_spec()
+        .WriteFile => write_file_spec()
+        .EditFile => edit_file_spec()
+        .Bash => bash_spec()
+        .Memory => memory_spec()
+        .Skill => skill_spec()
+    }
+}
+
+priv fn prepare(kit: Kit, call: message.ToolCall) -> Prepared needs { std.sys.Fs } fails { agent.ToolError } {
+    let .Some(at) = kit.tools.find_index({ t => spec_of(t).name == call.name }) else { fail refusal("unknown tool \"${call.name}\"") }
+    match kit.tools[at] {
+        .ReadFile => prepare_read_file(kit.workspace, call.args)?
+        .WriteFile => prepare_write_file(kit.workspace, call.args)?
+        .EditFile => prepare_edit_file(kit.workspace, call.args)?
+        .Bash => prepare_bash(call.args)?
+        .Memory => prepare_memory(kit.notes, call.args)?
+        .Skill => prepare_skill(kit.skills, call.args)?
+    }
+}
+
+priv fn perform(kit: Kit, job: Job) -> str needs { std.sys.Fs, sandbox.Shell, agent.Interrupt } fails { agent.ToolError } {
+    match job {
+        .ReadFile { path, start } => window(kit.workspace.read(path)?, start)?
+        .WriteFile { path, content } => {
+            kit.workspace.create(path, content)?
+            "created"
+        }
+        .EditFile { path, old, new } => {
+            edit(kit.workspace, path, old, new)?
+            "edited"
+        }
+        .Bash { command, write } => run_bash(command, write)?
+        .Memory { change } => {
+            remember(kit.notes, change)?
+            "saved"
+        }
+        .Skill { body } => body.clone()
+    }
+}

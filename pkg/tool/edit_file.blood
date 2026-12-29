@@ -1,0 +1,39 @@
+namespace tool
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct EditFileArgs {
+    path: str
+    old: str
+    new: str
+}
+
+priv fn edit_file_spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: "edit_file"
+        description: "Replace text in a file. old must match exactly once."
+        schema: r#"{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}"#
+    }
+}
+
+priv fn prepare_edit_file(workspace: Workspace, args: str) -> Prepared needs { std.sys.Fs } fails { agent.ToolError } {
+    let given = std.json.decode<EditFileArgs>(args) catch { bad => fail invalid(bad) }
+    if given.old.is_empty() || given.old == given.new { fail refusal("old and new are required and must differ") }
+    let path = workspace.locate(given.path)?
+    Prepared {
+        plan: agent.Plan {
+            access: access(.WriteFile, path)
+            preview: "${prefix_lines("- ", given.old)}${prefix_lines("+ ", given.new)}"
+        }
+        job: .EditFile { path, old: given.old.clone(), new: given.new.clone() }
+    }
+}
+
+priv fn edit(workspace: Workspace, path: str, old: str, new: str) needs { std.sys.Fs } fails { agent.ToolError } {
+    let before = workspace.read(path)?
+    let found = std.text.count(before, old)
+    if found != 1 { fail refusal("old matches $found times, it must match exactly once") }
+    let after = before.replace(old, new)
+    check_text(after)?
+    workspace.replace(path, after)?
+}

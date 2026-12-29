@@ -1,0 +1,27 @@
+namespace tool
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct WriteFileArgs {
+    path: str
+    content: str
+}
+
+priv fn write_file_spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: "write_file"
+        description: "Create a new text file. Fails if it exists: use edit_file instead."
+        schema: r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"#
+    }
+}
+
+priv fn prepare_write_file(workspace: Workspace, args: str) -> Prepared needs { std.sys.Fs } fails { agent.ToolError } {
+    let given = std.json.decode<WriteFileArgs>(args) catch { bad => fail invalid(bad) }
+    check_text(given.content)?
+    let path = workspace.locate(given.path)?
+    if workspace.exists(path) { fail refusal("file already exists: use edit_file") }
+    Prepared {
+        plan: agent.Plan { access: access(.WriteFile, path), preview: prefix_lines("+ ", given.content) }
+        job: .WriteFile { path, content: given.content.clone() }
+    }
+}

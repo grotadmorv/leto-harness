@@ -1,0 +1,22 @@
+namespace tool
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SkillArgs { name: str }
+
+priv fn skill_spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: "skill"
+        description: "Load the user's instructions for a kind of task, by skill name."
+        schema: r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#
+    }
+}
+
+priv fn prepare_skill(skills: [skill.Skill], args: str) -> Prepared fails { agent.ToolError } {
+    let given = std.json.decode<SkillArgs>(args) catch { bad => fail invalid(bad) }
+    let .Some(at) = skills.find_index({ known => known.name == given.name }) else { fail refusal("unknown skill \"${given.name}\"") }
+    Prepared {
+        plan: agent.Plan { access: access(.ReadSkill, given.name) }
+        job: .Skill { body: skills[at].body.clone() }
+    }
+}
