@@ -82,6 +82,7 @@ func run() error {
 		return err
 	}
 	model := flag.String("model", cmp.Or(os.Getenv("LETO_MODEL"), env["LETO_MODEL"], defaultModel), "OpenRouter model, as provider/name")
+	helperModel := flag.String("helper-model", cmp.Or(os.Getenv("LETO_HELPER_MODEL"), env["LETO_HELPER_MODEL"]), "model of the explore helper, same as -model by default")
 	resume := flag.Bool("continue", false, "resume the last conversation of this project")
 	flag.Parse()
 
@@ -129,7 +130,7 @@ func run() error {
 	helper := &agent.Agent{
 		Session:   rand.Text(),
 		Model:     a.Model,
-		ModelName: *model,
+		ModelName: cmp.Or(*helperModel, *model),
 		Tools:     []agent.Tool{tool.ReadFile{Workspace: workspace}},
 		Policy:    engine,
 		Limits:    helperLimits,
