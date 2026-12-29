@@ -21,7 +21,8 @@ var allowedImports = map[string][]string{
 	"tool":       {"agent", "policy", "sandbox"},
 	"openrouter": {"agent", "message"},
 	"config":     {"policy"},
-	"cli":        {"agent", "message", "policy"},
+	"prompt":     {"message"},
+	"cli":        {"agent", "message", "policy", "prompt"},
 }
 
 func TestDependencyRule(t *testing.T) {
