@@ -3,11 +3,17 @@ package openrouter
 import "encoding/json"
 
 type wireRequest struct {
-	Model     string        `json:"model"`
-	Messages  []wireMessage `json:"messages"`
-	Tools     []wireTool    `json:"tools,omitempty"`
-	MaxTokens int           `json:"max_tokens,omitempty"`
-	Stream    bool          `json:"stream"`
+	SessionID    string            `json:"session_id,omitempty"`
+	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
+	Model        string            `json:"model"`
+	Messages     []wireMessage     `json:"messages"`
+	Tools        []wireTool        `json:"tools,omitempty"`
+	MaxTokens    int               `json:"max_tokens,omitempty"`
+	Stream       bool              `json:"stream"`
+}
+
+type wireCacheControl struct {
+	Type string `json:"type"`
 }
 
 type wireMessage struct {

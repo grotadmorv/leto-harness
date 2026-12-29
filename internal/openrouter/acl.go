@@ -6,13 +6,17 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/grotadmorv/leto-harness/internal/agent"
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
 func toWireRequest(req agent.Request) (wireRequest, error) {
-	out := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, Stream: true}
+	out := wireRequest{SessionID: req.Session, Model: req.Model, MaxTokens: req.MaxTokens, Stream: true}
+	if strings.HasPrefix(req.Model, "anthropic/") {
+		out.CacheControl = &wireCacheControl{Type: "ephemeral"}
+	}
 	for _, m := range req.Messages {
 		wire, err := toWireMessages(m)
 		if err != nil {
