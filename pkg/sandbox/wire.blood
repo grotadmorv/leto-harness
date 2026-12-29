@@ -1,0 +1,105 @@
+namespace sandbox
+
+@derive(std.Json)
+priv struct OciSpec {
+    @std.Json(rename: "ociVersion") version: str
+    process: OciProcess
+    root: OciRoot
+    hostname: str
+    mounts: Vec<OciMount>
+    linux: OciLinux
+}
+
+@derive(Copy, std.Json)
+priv struct OciUser {
+    uid: u32
+    gid: u32
+}
+
+@derive(std.Json)
+priv struct OciProcess {
+    user: OciUser
+    args: Vec<str>
+    env: Vec<str>
+    cwd: str
+    capabilities: Map<str, Vec<str>>
+    @std.Json(rename: "noNewPrivileges") no_new_privileges: bool
+}
+
+@derive(std.Json)
+priv struct OciRoot {
+    path: str
+    readonly: bool
+}
+
+@derive(std.Json)
+priv struct OciMount {
+    destination: str
+    @std.Json(rename: "type") kind: str
+    source: str
+    options: Vec<str>
+}
+
+@derive(std.Json)
+priv struct OciLinux {
+    namespaces: Vec<OciNamespace>
+    @std.Json(rename: "uidMappings") uid_mappings: Vec<OciIdMapping>
+    @std.Json(rename: "gidMappings") gid_mappings: Vec<OciIdMapping>
+    @std.Json(rename: "cgroupsPath") cgroups_path: str
+    resources: OciResources
+    seccomp: OciSeccomp
+    @std.Json(rename: "maskedPaths") masked_paths: Vec<str>
+    @std.Json(rename: "readonlyPaths") readonly_paths: Vec<str>
+}
+
+@derive(std.Json)
+priv struct OciNamespace {
+    @std.Json(rename: "type") kind: str
+}
+
+@derive(Copy, std.Json)
+priv struct OciIdMapping {
+    @std.Json(rename: "containerID") container_id: u32
+    @std.Json(rename: "hostID") host_id: u32
+    size: u32
+}
+
+@derive(Copy, std.Json)
+priv struct OciResources {
+    memory: OciMemory
+    pids: OciPids
+}
+
+@derive(Copy, std.Json)
+priv struct OciMemory {
+    limit: u64
+    swap: u64
+}
+
+@derive(Copy, std.Json)
+priv struct OciPids {
+    limit: u64
+}
+
+@derive(std.Json)
+priv struct OciSeccomp {
+    @std.Json(rename: "defaultAction") default_action: str
+    architectures: Vec<str>
+    syscalls: Vec<OciSyscall>
+}
+
+@derive(std.Json)
+priv struct OciSyscall {
+    names: Vec<str>
+    action: str
+    @std.Json(rename: "errnoRet") errno: u32
+    @std.Json(omit_empty) args: Vec<OciSyscallArg> = []
+}
+
+@derive(std.Json)
+priv struct OciSyscallArg {
+    index: u32
+    value: u64
+    @std.Json(rename: "valueTwo") value_two: u64
+    op: str
+}

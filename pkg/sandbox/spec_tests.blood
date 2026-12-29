@@ -1,0 +1,39 @@
+namespace sandbox
+
+priv fn example() -> Setup {
+    Setup {
+        rootfs: "/rootfs"
+        workspace: "/work/app"
+        runtime_dir: "/run/leto"
+        limits: Limits { memory: 1024, processes: 8, timeout_ms: 10_000 }
+        uid: 1000
+        gid: 1001
+        arch: .X86_64
+    }
+}
+
+test "the container is locked down" {
+    let spec = to_spec(example(), Order { id: "leto-x", writable: false, hidden: [".env", "deploy/.env"] })
+    assert spec.process.no_new_privileges
+    assert spec.process.capabilities.is_empty()
+    assert spec.root.readonly
+    assert spec.linux.namespaces.len() == 7
+    assert spec.linux.masked_paths.contains("/workspace/.env")
+    assert spec.linux.masked_paths.contains("/workspace/deploy/.env")
+    assert spec.mounts[4].options.contains("rro")
+    assert spec.linux.resources.memory.swap == 1024
+    assert spec.linux.seccomp.syscalls[0].names.contains("userfaultfd")
+    assert spec.process.args[3] == "15"
+}
+
+test "only a writable command may change the workspace" {
+    let spec = to_spec(example(), Order { id: "leto-x", writable: true, hidden: [] })
+    assert !spec.mounts[4].options.contains("rro")
+}
+
+test "field names follow the runtime specification" {
+    let json = std.json.encode(to_spec(example(), Order { id: "leto-x", writable: false, hidden: [] }))
+    for name in ["ociVersion", "noNewPrivileges", "uidMappings", "containerID", "hostID", "cgroupsPath", "defaultAction", "errnoRet", "valueTwo", "maskedPaths", "readonlyPaths", "\"type\"", "\"capabilities\":{}"] {
+        assert json.contains(name)
+    }
+}

@@ -1,0 +1,85 @@
+namespace sandbox
+
+priv const WORKSPACE: str = "/workspace"
+priv const WAIT_FOR_COMMAND: str = r#"exec 2>&1; echo ready; c=$(cat); timeout -s KILL "$0" /bin/sh -c "$c"; exit $?"#
+priv const TIMEOUT_GRACE_MS: u64 = 5_000
+priv const REFUSE: str = "SCMP_ACT_ERRNO"
+priv const EPERM: u32 = 1
+priv const ENOSYS: u32 = 38
+priv const CLONE_NEWUSER: u64 = 0x10000000
+
+priv const DENIED_SYSCALLS: [str; 30] = [
+    "add_key", "bpf", "delete_module", "finit_module", "fsconfig", "fsmount", "fsopen", "fspick"
+    "init_module", "io_uring_enter", "io_uring_register", "io_uring_setup", "kexec_file_load"
+    "kexec_load", "keyctl", "mount", "mount_setattr", "move_mount", "open_by_handle_at", "open_tree"
+    "perf_event_open", "pivot_root", "process_vm_readv", "process_vm_writev", "ptrace", "request_key"
+    "setns", "umount2", "unshare", "userfaultfd"
+]
+
+priv struct Order {
+    id: str
+    writable: bool
+    hidden: Vec<str>
+}
+
+priv fn to_spec(setup: Setup, order: Order) -> OciSpec {
+    let seconds = (setup.limits.timeout_ms + TIMEOUT_GRACE_MS) / 1000
+    OciSpec {
+        version: "1.2.0"
+        process: OciProcess {
+            user: OciUser { uid: 0, gid: 0 }
+            args: ["/bin/sh", "-c", WAIT_FOR_COMMAND, "$seconds"]
+            env: ["PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/tmp", "LANG=C.UTF-8", "TERM=dumb"]
+            cwd: WORKSPACE
+            capabilities: Map.new()
+            no_new_privileges: true
+        }
+        root: OciRoot { path: setup.rootfs.clone(), readonly: true }
+        hostname: "leto"
+        mounts: to_mounts(setup, order.writable)
+        linux: to_linux(setup, order)
+    }
+}
+
+priv fn to_mounts(setup: Setup, writable: bool) -> Vec<OciMount> {
+    let workspace: Vec<str> = ["rbind", "nosuid", "nodev"]
+    if !writable { workspace.push("rro") }
+    [
+        OciMount { destination: "/proc", kind: "proc", source: "proc", options: ["nosuid", "nodev", "noexec"] }
+        OciMount { destination: "/dev", kind: "tmpfs", source: "tmpfs", options: ["nosuid", "mode=755", "size=64k"] }
+        OciMount { destination: "/dev/shm", kind: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "noexec", "size=64m"] }
+        OciMount { destination: "/tmp", kind: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "size=64m"] }
+        OciMount { destination: WORKSPACE, kind: "bind", source: setup.workspace.clone(), options: workspace }
+    ]
+}
+
+priv fn to_linux(setup: Setup, order: Order) -> OciLinux {
+    let masked: Vec<str> = ["/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/timer_list"]
+    for path in order.hidden { masked.push("$WORKSPACE/$path") }
+    OciLinux {
+        namespaces: [OciNamespace { kind: name.clone() } for name in ["user", "pid", "mount", "network", "ipc", "uts", "cgroup"]]
+        uid_mappings: [OciIdMapping { container_id: 0, host_id: setup.uid, size: 1 }]
+        gid_mappings: [OciIdMapping { container_id: 0, host_id: setup.gid, size: 1 }]
+        cgroups_path: "user.slice:leto:${order.id}"
+        resources: OciResources {
+            memory: OciMemory { limit: setup.limits.memory, swap: setup.limits.memory }
+            pids: OciPids { limit: setup.limits.processes }
+        }
+        seccomp: to_seccomp(setup.arch)
+        masked_paths: masked
+        readonly_paths: ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
+    }
+}
+
+priv fn to_seccomp(arch: std.os.CpuArch) -> OciSeccomp {
+    let no_new_user = OciSyscallArg { index: 0, value: CLONE_NEWUSER, value_two: CLONE_NEWUSER, op: "SCMP_CMP_MASKED_EQ" }
+    OciSeccomp {
+        default_action: "SCMP_ACT_ALLOW"
+        architectures: [if arch is .Aarch64 { "SCMP_ARCH_AARCH64" } else { "SCMP_ARCH_X86_64" }]
+        syscalls: [
+            OciSyscall { names: DENIED_SYSCALLS.to_vec(), action: REFUSE, errno: EPERM }
+            OciSyscall { names: ["clone3"], action: REFUSE, errno: ENOSYS }
+            OciSyscall { names: ["clone"], action: REFUSE, errno: EPERM, args: [no_new_user] }
+        ]
+    }
+}

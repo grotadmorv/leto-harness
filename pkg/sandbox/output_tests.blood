@@ -1,0 +1,20 @@
+namespace sandbox
+
+test "short output is kept whole" {
+    let c = Captured {}
+    c.add(std.bytes.of_str("a"))
+    c.add(std.bytes.of_str("b\n"))
+    assert c.text() == "ab\n"
+}
+
+test "long output keeps both ends" {
+    let c = Captured {}
+    c.add(std.bytes.of_str("begin"))
+    for _ in 0..20 { c.add(std.bytes.of_str(std.text.repeat("x", 1000))) }
+    c.add(std.bytes.of_str("end"))
+    let text = c.text()
+    assert text.starts_with("begin")
+    assert text.ends_with("end")
+    assert text.contains("[${20_008 - KEEP_HEAD - KEEP_TAIL} bytes cut]")
+    assert !c.is_flood()
+}

@@ -1,0 +1,32 @@
+namespace sandbox
+
+@derive(Eq)
+pub struct Setup {
+    priv rootfs: str
+    priv workspace: str
+    priv runtime_dir: str
+    priv limits: Limits
+    priv uid: u32
+    priv gid: u32
+    priv arch: std.os.CpuArch
+}
+
+pub fn Setup.find(rootfs: str, workspace: str, limits: Limits) -> Setup needs { std.sys.Env, std.sys.Fs } fails { Broken, std.sys.IoError } {
+    if std.sys.which("runc", .BinaryOnly).is_none() { fail Broken { reason: "runc is not installed" } }
+    if identify("$rootfs/bin/sh")?.is_none() {
+        fail Broken { reason: "no root filesystem in $rootfs, run scripts/rootfs.sh" }
+    }
+    let .Some(runtime_dir) = std.sys.Env.var("XDG_RUNTIME_DIR") else { fail Broken { reason: "XDG_RUNTIME_DIR is not set" } }
+    let .Some(arch) = std.os.host_arch() else { fail Broken { reason: "unsupported architecture" } }
+    let .Some(uid) = std.os.current_euid() else { fail Broken { reason: "unknown user" } }
+    let .Some(gid) = std.os.current_egid() else { fail Broken { reason: "unknown group" } }
+    Setup {
+        rootfs: std.sys.Fs.resolve(rootfs)?
+        workspace: std.sys.Fs.resolve(workspace)?
+        runtime_dir: std.path.join(runtime_dir, "leto")
+        limits
+        uid
+        gid
+        arch
+    }
+}

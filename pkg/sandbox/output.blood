@@ -1,0 +1,29 @@
+namespace sandbox
+
+priv const KEEP_HEAD: u64 = 4_096
+priv const KEEP_TAIL: u64 = 4_096
+priv const MAX_OUTPUT: u64 = 1_048_576
+
+struct Captured {
+    head: Vec<u8> = []
+    tail: Vec<u8> = []
+    total: u64 = 0
+}
+
+pub fn Captured.add(mut c: Captured, bytes: [u8]) {
+    c.total += bytes.len()
+    let room = std.num.min(KEEP_HEAD - c.head.len(), bytes.len())
+    c.head.push_bytes(bytes[0..room])
+    c.tail.push_bytes(bytes[room..bytes.len()])
+    if c.tail.len() > KEEP_TAIL { c.tail = c.tail[c.tail.len() - KEEP_TAIL..c.tail.len()].to_vec() }
+}
+
+pub fn Captured.is_flood(c: Captured) -> bool { c.total > MAX_OUTPUT }
+
+pub fn Captured.text(c: Captured) -> str {
+    let cut = c.total - c.head.len() - c.tail.len()
+    let bytes = c.head.clone()
+    if cut > 0 { bytes.push_bytes(std.bytes.of_str("\n[$cut bytes cut]\n")) }
+    bytes.push_bytes(c.tail)
+    std.text.from_utf8_lossy(bytes)
+}

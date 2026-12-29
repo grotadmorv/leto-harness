@@ -1,0 +1,35 @@
+namespace sandbox
+
+pub shareable service Shell {
+    fn warm()
+    fn exec(command: str, writable: bool, is_cancelled: || -> bool) -> Result fails { Broken }
+}
+
+pub shareable service Secrecy {
+    fn is_hidden(path: str) -> bool
+}
+
+@derive(Eq, Show)
+pub struct Result {
+    pub output: str = ""
+    pub exit_code: u8 = 0
+    pub stopped: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Broken { pub reason: str }
+
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub memory: u64
+    pub processes: u64
+    pub timeout_ms: u64
+}
+
+pub layer Shell.Missing: Shell {
+    fn warm() {}
+
+    fn exec(_command: str, _writable: bool, _is_cancelled: || -> bool) -> Result fails { Broken } {
+        fail Broken { reason: "there is no sandbox" }
+    }
+}
