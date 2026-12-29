@@ -21,7 +21,7 @@ var _ agent.Tool = Bash{}
 func (Bash) Spec() agent.ToolSpec {
 	return agent.ToolSpec{
 		Name:        "bash",
-		Description: "Run a shell command in the workspace (Alpine busybox sh, no network, no git). Files are read-only unless write is true. State is not kept between calls.",
+		Description: "Run a shell command in the workspace (Alpine busybox sh, no network, no git). GNU-only options such as find -printf do not exist: use stat -c, wc, awk. Files are read-only unless write is true. State is not kept between calls.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"},"write":{"type":"boolean","description":"true only to change files, the user must approve"}},"required":["command"]}`),
 	}
 }
