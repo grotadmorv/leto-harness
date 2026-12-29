@@ -103,3 +103,25 @@ func TestLongChatIsCompacted(t *testing.T) {
 		t.Errorf("not retried: %v, %+v", err, store)
 	}
 }
+
+func TestLimitStillGivesAnAnswer(t *testing.T) {
+	r := &limitedRunner{}
+	var out strings.Builder
+	c := &Chat{Runner: r, Store: &memoryStore{}, History: prompt.Open("", "", ""), CompactAt: 1000, Out: &out, Info: io.Discard}
+	if err := c.Say(t.Context(), "q"); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "found half\n" || c.History[len(c.History)-1].Text() != "found half" {
+		t.Errorf("out = %q, history = %+v", out.String(), c.History)
+	}
+}
+
+type limitedRunner struct{}
+
+func (*limitedRunner) Run(_ context.Context, h []message.Message, _ func(agent.Event)) (agent.Turn, error) {
+	return agent.Turn{Messages: h, Usage: agent.Usage{Input: 1}}, agent.ErrMaxSteps
+}
+
+func (*limitedRunner) Summarize(context.Context, []message.Message) (string, agent.Usage, error) {
+	return "found half", agent.Usage{Input: 1}, nil
+}

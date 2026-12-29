@@ -81,3 +81,9 @@ func Restart(history []message.Message, summary string) []message.Message {
 	}
 	return append(next, message.NewText(message.Assistant, history[len(history)-1].Text()))
 }
+
+const conclusion = "The step or token limit is reached. Answer now with what you found and what is missing, without calling tools."
+
+func AskConclusion(history []message.Message) []message.Message {
+	return Ask(Close(history, "limit reached"), conclusion)
+}

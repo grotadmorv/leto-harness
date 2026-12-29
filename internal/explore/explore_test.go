@@ -100,7 +100,7 @@ func TestHelperCannotChangeAnything(t *testing.T) {
 	if write.runs+bash.runs != 0 {
 		t.Error("the helper changed the project")
 	}
-	if last := m.requests[2].Messages; !strings.HasPrefix(last[len(last)-1].Text(), "Stop exploring") {
+	if last := m.requests[2].Messages; !strings.HasPrefix(last[len(last)-1].Text(), "The step or token limit") {
 		t.Errorf("no conclusion was requested: %+v", last)
 	}
 }

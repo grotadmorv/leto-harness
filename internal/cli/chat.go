@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/grotadmorv/leto-harness/internal/agent"
 	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/prompt"
 )
@@ -32,6 +33,9 @@ type Chat struct {
 
 func (c *Chat) Say(ctx context.Context, question string) error {
 	turn, err := Ask(ctx, c.Runner, prompt.Ask(c.History, question), c.Out, c.Info)
+	if agent.IsLimit(err) {
+		turn, err = c.conclude(ctx, turn)
+	}
 	reason := "no answer"
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -53,6 +57,20 @@ func (c *Chat) Say(ctx context.Context, question string) error {
 		return err
 	}
 	return nil
+}
+
+func (c *Chat) conclude(ctx context.Context, turn agent.Turn) (agent.Turn, error) {
+	fmt.Fprintln(c.Info, "limit reached, asking for a conclusion...")
+	request := prompt.AskConclusion(turn.Messages)
+	answer, usage, err := c.Runner.Summarize(ctx, request)
+	printUsage(c.Info, usage)
+	turn.Usage = turn.Usage.Add(usage)
+	if err != nil {
+		return turn, err
+	}
+	fmt.Fprintln(c.Out, printable(answer))
+	turn.Messages = append(request, message.NewText(message.Assistant, answer))
+	return turn, nil
 }
 
 func (c *Chat) Compact(ctx context.Context) error {

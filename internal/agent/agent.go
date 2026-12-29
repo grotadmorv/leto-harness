@@ -18,6 +18,8 @@ var (
 	ErrNoApproval = errors.New("agent: approval needed but nobody can answer")
 )
 
+func IsLimit(err error) bool { return errors.Is(err, ErrMaxSteps) || errors.Is(err, ErrBudget) }
+
 type Tool interface {
 	Spec() ToolSpec
 	Plan(args string) (Operation, error)
