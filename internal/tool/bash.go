@@ -21,14 +21,15 @@ var _ agent.Tool = Bash{}
 func (Bash) Spec() agent.ToolSpec {
 	return agent.ToolSpec{
 		Name:        "bash",
-		Description: "Run a shell command in the workspace (Alpine busybox sh, no network, no git). State is not kept between calls.",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`),
+		Description: "Run a shell command in the workspace (Alpine busybox sh, no network, no git). Files are read-only unless write is true. State is not kept between calls.",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"},"write":{"type":"boolean","description":"true only to change files, the user must approve"}},"required":["command"]}`),
 	}
 }
 
 func (t Bash) Plan(args string) (agent.Operation, error) {
 	var in struct {
 		Command string `json:"command"`
+		Write   bool   `json:"write"`
 	}
 	if err := decode(args, &in); err != nil {
 		return agent.Operation{}, err
@@ -42,10 +43,14 @@ func (t Bash) Plan(args string) (agent.Operation, error) {
 	if err := checkText(in.Command); err != nil {
 		return agent.Operation{}, err
 	}
+	action := policy.Explore
+	if in.Write {
+		action = policy.Execute
+	}
 	return agent.Operation{
-		Access: policy.Request{Action: policy.Execute, Resource: in.Command},
+		Access: policy.Request{Action: action, Resource: in.Command},
 		Run: func(ctx context.Context) (string, error) {
-			r, err := t.Sandbox.Exec(ctx, in.Command)
+			r, err := t.Sandbox.Exec(ctx, in.Command, in.Write)
 			if err != nil {
 				return "", err
 			}

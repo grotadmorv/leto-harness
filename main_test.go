@@ -31,7 +31,7 @@ func TestRulesProtectSecrets(t *testing.T) {
 	}
 }
 
-func TestCommandsNeedApproval(t *testing.T) {
+func TestOnlyWritingCommandsNeedApproval(t *testing.T) {
 	e, err := policy.New(rules...)
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +39,9 @@ func TestCommandsNeedApproval(t *testing.T) {
 	for _, command := range []string{"ls", "ls /tmp", "/bin/ls\npwd", "/"} {
 		if got := e.Decide(policy.Request{Action: policy.Execute, Resource: command}); got.Effect != policy.Ask {
 			t.Errorf("%q: got %+v", command, got)
+		}
+		if got := e.Decide(policy.Request{Action: policy.Explore, Resource: command}); got.Effect != policy.Allow {
+			t.Errorf("read-only %q: got %+v", command, got)
 		}
 	}
 }

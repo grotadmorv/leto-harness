@@ -32,7 +32,7 @@ type container struct {
 	exited            chan struct{}
 }
 
-func (s *Sandbox) start(hidden secrets) (*container, error) {
+func (s *Sandbox) start(hidden secrets, writable bool) (*container, error) {
 	id := "leto-" + strings.ToLower(rand.Text()[:12])
 	c := &container{
 		id:     id,
@@ -41,7 +41,7 @@ func (s *Sandbox) start(hidden secrets) (*container, error) {
 		hidden: hidden,
 		exited: make(chan struct{}),
 	}
-	spec, err := toSpec(s.cfg, id, hidden, identity{os.Getuid(), os.Getgid()}, runtime.GOARCH)
+	spec, err := toSpec(s.cfg, id, hidden, writable, identity{os.Getuid(), os.Getgid()}, runtime.GOARCH)
 	if err != nil {
 		return nil, err
 	}

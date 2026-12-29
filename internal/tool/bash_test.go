@@ -8,9 +8,14 @@ import (
 )
 
 func TestBashPlan(t *testing.T) {
-	op, err := Bash{}.Plan(`{"command":"ls /tmp\nrm x"}`)
-	if want := (policy.Request{Action: policy.Execute, Resource: "ls /tmp\nrm x"}); err != nil || op.Access != want {
-		t.Errorf("got %+v, %v", op.Access, err)
+	for args, want := range map[string]policy.Request{
+		`{"command":"ls /tmp\nrm x"}`:      {Action: policy.Explore, Resource: "ls /tmp\nrm x"},
+		`{"command":"rm x","write":true}`:  {Action: policy.Execute, Resource: "rm x"},
+		`{"command":"ls x","write":false}`: {Action: policy.Explore, Resource: "ls x"},
+	} {
+		if op, err := (Bash{}).Plan(args); err != nil || op.Access != want {
+			t.Errorf("%s: got %+v, %v", args, op.Access, err)
+		}
 	}
 	for _, args := range []string{`{}`, `{"command":" "}`, `{"command":"a\u0000b"}`, `{"command":"ls","sudo":true}`} {
 		if _, err := (Bash{}).Plan(args); err == nil {

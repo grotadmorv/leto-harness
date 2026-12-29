@@ -43,7 +43,7 @@ var normal = Limits{Memory: 64 << 20, Processes: 32, Timeout: 10 * time.Second}
 
 func sh(t *testing.T, s *Sandbox, command string) Result {
 	t.Helper()
-	r, err := s.Exec(t.Context(), command)
+	r, err := s.Exec(t.Context(), command, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,16 +86,30 @@ func TestIsolation(t *testing.T) {
 	}
 }
 
+func TestReadOnly(t *testing.T) {
+	t.Parallel()
+	s, dir := open(t, normal)
+	r, err := s.Exec(t.Context(), "cat a.txt .env.dev; rm -f a.txt; echo x > new; echo x > deploy/new; chmod 777 a.txt; touch /tmp/ok && echo tmp", false)
+	if err != nil || !strings.HasPrefix(r.Output, "public\n") || !strings.HasSuffix(r.Output, "tmp\n") || strings.Contains(r.Output, "SECRET") {
+		t.Errorf("got %+v, %v", r, err)
+	}
+	for name, kept := range map[string]bool{"a.txt": true, "new": false, "deploy/new": false} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != kept {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestSecretsChangedWhileWarm(t *testing.T) {
 	t.Parallel()
 	s, dir := open(t, normal)
 	wait := func() {
-		s.Warm()
-		w := <-s.spare
+		s.Warm(true)
+		w := <-s.spares[true]
 		if w.err != nil {
 			t.Fatal(w.err)
 		}
-		s.spare <- w
+		s.spares[true] <- w
 	}
 	secret := filepath.Join(dir, ".env.dev")
 
@@ -144,7 +158,7 @@ func TestCancelAndClose(t *testing.T) {
 	defer os.RemoveAll(s.runtimeDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := s.Exec(ctx, "sleep 60"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Exec(ctx, "sleep 60", true); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v", err)
 	}
 	s.Close()
@@ -159,10 +173,10 @@ func BenchmarkExecWarm(b *testing.B) {
 	s, _ := open(b, normal)
 	for b.Loop() {
 		b.StopTimer()
-		s.Warm()
-		s.spare <- <-s.spare
+		s.Warm(false)
+		s.spares[false] <- <-s.spares[false]
 		b.StartTimer()
-		if _, err := s.Exec(b.Context(), "true"); err != nil {
+		if _, err := s.Exec(b.Context(), "true", false); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -172,9 +186,12 @@ func BenchmarkExecCold(b *testing.B) {
 	s, _ := open(b, normal)
 	for b.Loop() {
 		b.StopTimer()
-		s.Close()
+		if spare := s.spares[false]; spare != nil {
+			(<-spare).container.discard()
+			delete(s.spares, false)
+		}
 		b.StartTimer()
-		if _, err := s.Exec(b.Context(), "true"); err != nil {
+		if _, err := s.Exec(b.Context(), "true", false); err != nil {
 			b.Fatal(err)
 		}
 	}

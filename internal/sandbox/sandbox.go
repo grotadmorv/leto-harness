@@ -38,7 +38,7 @@ type Sandbox struct {
 	runtimeDir string
 
 	mu     sync.Mutex
-	spare  chan warmed
+	spares map[bool]chan warmed
 	closed bool
 }
 
@@ -65,41 +65,41 @@ func Open(cfg Config) (*Sandbox, error) {
 	if base == "" {
 		return nil, errors.New("sandbox: XDG_RUNTIME_DIR is not set")
 	}
-	return &Sandbox{cfg: cfg, runtimeDir: filepath.Join(base, "leto")}, nil
+	return &Sandbox{cfg: cfg, runtimeDir: filepath.Join(base, "leto"), spares: map[bool]chan warmed{}}, nil
 }
 
-func (s *Sandbox) Warm() {
+func (s *Sandbox) Warm(writable bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.spare != nil {
+	if s.closed || s.spares[writable] != nil {
 		return
 	}
 	spare := make(chan warmed, 1)
-	s.spare = spare
+	s.spares[writable] = spare
 	go func() {
 		hidden, err := findSecrets(s.cfg.Workspace, s.cfg.Hidden)
 		if err != nil {
 			spare <- warmed{err: err}
 			return
 		}
-		c, err := s.start(hidden)
+		c, err := s.start(hidden, writable)
 		spare <- warmed{c, err}
 	}()
 }
 
-func (s *Sandbox) Exec(ctx context.Context, command string) (Result, error) {
-	c, err := s.take()
+func (s *Sandbox) Exec(ctx context.Context, command string, writable bool) (Result, error) {
+	c, err := s.take(writable)
 	if err != nil {
 		return Result{}, err
 	}
-	defer s.Warm()
+	defer s.Warm(false)
 	return c.run(ctx, command, s.cfg.Limits.Timeout)
 }
 
-func (s *Sandbox) take() (*container, error) {
+func (s *Sandbox) take(writable bool) (*container, error) {
 	s.mu.Lock()
-	spare := s.spare
-	s.spare = nil
+	spare := s.spares[writable]
+	delete(s.spares, writable)
 	s.mu.Unlock()
 
 	var ready *container
@@ -116,7 +116,7 @@ func (s *Sandbox) take() (*container, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.start(hidden)
+	return s.start(hidden, writable)
 }
 
 func (c *container) usable(hidden secrets) bool {
@@ -130,10 +130,10 @@ func (c *container) usable(hidden secrets) bool {
 
 func (s *Sandbox) Close() {
 	s.mu.Lock()
-	spare := s.spare
-	s.spare, s.closed = nil, true
+	spares := s.spares
+	s.spares, s.closed = nil, true
 	s.mu.Unlock()
-	if spare != nil {
+	for _, spare := range spares {
 		if w := <-spare; w.container != nil {
 			w.container.discard()
 		}

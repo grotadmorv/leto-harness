@@ -28,12 +28,16 @@ var deniedSyscalls = []string{
 
 type identity struct{ uid, gid int }
 
-func toSpec(cfg Config, id string, hidden secrets, who identity, arch string) (ociSpec, error) {
+func toSpec(cfg Config, id string, hidden secrets, writable bool, who identity, arch string) (ociSpec, error) {
 	seccomp, err := toSeccomp(arch)
 	if err != nil {
 		return ociSpec{}, err
 	}
 	seconds := int((cfg.Limits.Timeout + timeoutGrace) / time.Second)
+	workspace := []string{"rbind", "nosuid", "nodev"}
+	if !writable {
+		workspace = append(workspace, "rro")
+	}
 	spec := ociSpec{
 		Version: "1.2.0",
 		Process: ociProcess{
@@ -50,7 +54,7 @@ func toSpec(cfg Config, id string, hidden secrets, who identity, arch string) (o
 			{"/dev", "tmpfs", "tmpfs", []string{"nosuid", "mode=755", "size=64k"}},
 			{"/dev/shm", "tmpfs", "tmpfs", []string{"nosuid", "nodev", "noexec", "size=64m"}},
 			{"/tmp", "tmpfs", "tmpfs", []string{"nosuid", "nodev", "size=64m"}},
-			{workspaceMount, "bind", cfg.Workspace, []string{"rbind", "nosuid", "nodev"}},
+			{workspaceMount, "bind", cfg.Workspace, workspace},
 		},
 		Linux: ociLinux{
 			UIDMappings:   []ociIDMapping{{0, who.uid, 1}},
