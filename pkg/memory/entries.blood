@@ -1,0 +1,52 @@
+namespace memory
+
+priv fn parse(raw: str) -> Vec<str> {
+    let entries: Vec<str> = []
+    for line in raw.lines() {
+        let entry = (std.text.strip_prefix(line.trim(), "- ") ?? line.trim()).trim()
+        if !entry.is_empty() { entries.push(entry) }
+    }
+    entries
+}
+
+priv fn render(entries: Vec<str>) -> str {
+    let out = ""
+    for entry in entries { out.push("- $entry\n") }
+    out
+}
+
+priv fn size(entries: Vec<str>) -> u64 { std.text.char_count(render(entries)) }
+
+priv fn applied(entries: Vec<str>, change: Change) -> Vec<str> fails { Refused } {
+    match change.operation {
+        .Add => added(entries, change)?
+        .Remove => {
+            if !entries.contains(change.entry) { fail Refused { reason: "this entry is no longer there" } }
+            [entry.clone() for entry in entries if entry != change.entry]
+        }
+    }
+}
+
+priv fn added(entries: Vec<str>, change: Change) -> Vec<str> fails { Refused } {
+    if change.entry.is_empty() || !text.is_visible_line(change.entry) {
+        fail Refused { reason: "text must be one line of plain text" }
+    }
+    if entries.contains(change.entry) { fail Refused { reason: "already remembered" } }
+    let next = entries.clone()
+    next.push(change.entry.clone())
+    let limit = change.scope.limit()
+    if size(next) > limit {
+        fail Refused { reason: "${change.scope.name()} memory is full (${size(next)} of $limit characters needed): remove an entry first\n${render(entries)}" }
+    }
+    next
+}
+
+priv fn find(entries: Vec<str>, part: str) -> str fails { Refused } {
+    if part.is_empty() { fail Refused { reason: "text is required" } }
+    if entries.contains(part) { return part.clone() }
+    let found = [entry.clone() for entry in entries if entry.contains(part)]
+    if found.len() != 1 {
+        fail Refused { reason: "text matches ${found.len()} entries, it must match exactly one\n${render(entries)}" }
+    }
+    found[0].clone()
+}

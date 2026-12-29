@@ -1,0 +1,58 @@
+namespace memory
+
+@derive(Copy, Eq, Show)
+pub enum Scope { Project, User }
+
+pub fn Scope.name(scope: Scope) -> str {
+    match scope {
+        .Project => "project"
+        .User => "user"
+    }
+}
+
+pub fn Scope.from_name(name: str) -> Option<Scope> {
+    match name {
+        "project" => .Some(.Project)
+        "user" => .Some(.User)
+        _ => .None
+    }
+}
+
+pub fn Scope.limit(scope: Scope) -> u64 {
+    match scope {
+        .Project => 2000
+        .User => 1000
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Operation { Add, Remove }
+
+pub fn Operation.name(operation: Operation) -> str {
+    match operation {
+        .Add => "add"
+        .Remove => "remove"
+    }
+}
+
+pub fn Operation.from_name(name: str) -> Option<Operation> {
+    match name {
+        "add" => .Some(.Add)
+        "remove" => .Some(.Remove)
+        _ => .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct Change {
+    pub scope: Scope
+    pub operation: Operation
+    pub entry: str
+}
+
+pub fn Change.text(change: Change) -> str {
+    "${change.scope.name()}: ${change.operation.name()} ${change.entry}"
+}
+
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }

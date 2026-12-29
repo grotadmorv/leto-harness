@@ -1,0 +1,72 @@
+namespace memory
+
+priv fn change(store: Store, scope: Scope, operation: Operation, entry: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    store.apply(store.prepare(Change { scope, operation, entry: entry.clone() })?)?
+}
+
+priv fn is_refused(store: Store, scope: Scope, operation: Operation, entry: str) -> bool needs { std.sys.Fs } {
+    try { change(store, scope, operation, entry)?; false } catch {
+        Refused { .. } => true
+        std.sys.IoError { .. } => false
+    }
+}
+
+test "facts are kept by project and by user" {
+    provide { std.sys.MemFs } {
+        let store = Store.new("/data/memory", "/work/app")
+        assert store.text()? == ""
+        change(store, .Project, .Add, "tests run with make check")?
+        change(store, .User, .Add, " answers in French ")?
+        change(store, .Project, .Add, "port 9000 is forbidden")?
+        assert Store.new("/data/memory", "/work/app").text()? == "user:\n- answers in French\nproject:\n- tests run with make check\n- port 9000 is forbidden\n"
+        assert Store.new("/data/memory", "/other/app").text()? == "user:\n- answers in French\n"
+        change(store, .Project, .Remove, "9000")?
+        assert store.text()? == "user:\n- answers in French\nproject:\n- tests run with make check\n"
+    }
+}
+
+test "refused changes leave the memory as it was" {
+    provide { std.sys.MemFs } {
+        let store = Store.new("/data/memory", "/work/app")
+        change(store, .Project, .Add, "alpha one")?
+        change(store, .Project, .Add, "alpha two")?
+        let before = store.text()?
+        for entry in ["", "two\nlines", "hidden\u{202e}", "alpha one", std.text.repeat("x", 2000)] {
+            assert is_refused(store, .Project, .Add, entry)
+        }
+        for entry in ["alpha", "beta", ""] { assert is_refused(store, .Project, .Remove, entry) }
+        assert store.text()? == before
+    }
+}
+
+test "a manual edit made while waiting is respected" {
+    provide { std.sys.MemFs } {
+        let store = Store.new("/data/memory", "/work/app")
+        change(store, .User, .Add, "old")?
+        let ready = store.prepare(Change { scope: .User, operation: .Remove, entry: "old" })?
+        std.sys.write_text("/data/memory/user.md", "mine\n\n- also mine\n")?
+        assert (try { store.apply(ready)?; false } catch {
+            Refused { .. } => true
+            std.sys.IoError { .. } => false
+        })
+        assert store.text()? == "user:\n- mine\n- also mine\n"
+    }
+}
+
+test "concurrent writers lose nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("memory")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].to_vec()
+        let failures = std.tasks.par_map(names, { name =>
+            let fact = Change { scope: .Project, operation: .Add, entry: "entry $name" }
+            try { Store.new(dir, "/work/app").apply(fact)?; 0u64 } catch {
+                Refused { .. } => 1u64
+                std.sys.IoError { .. } => 1u64
+            }
+        })
+        assert !failures.contains(1)
+        assert std.text.count(Store.new(dir, "/work/app").text()?, "entry") == 10
+    }
+}

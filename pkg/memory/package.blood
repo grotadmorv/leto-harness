@@ -1,0 +1,10 @@
+Package {
+    name: "memory"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Fs, .Env, .Random, .Scheduler]
+    deps: [
+        Dep { name: "files" }
+        Dep { name: "text" }
+    ]
+}

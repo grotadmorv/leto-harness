@@ -1,0 +1,59 @@
+namespace memory
+
+@derive(Eq, Show)
+pub struct Store {
+    priv dir: str
+    priv project_file: str
+}
+
+pub fn Store.new(dir: str, workspace: str) -> Store {
+    let name = std.path.file_name(workspace) ?? "root"
+    Store { dir: dir.clone(), project_file: "$name-${files.fingerprint(workspace, 8)}.md" }
+}
+
+pub fn Store.text(store: Store) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let out = ""
+    let scopes: Vec<Scope> = [.User, .Project]
+    for scope in scopes {
+        let entries = load(store, scope)?
+        if size(entries) > scope.limit() {
+            fail Refused { reason: "${path_of(store, scope)} is longer than ${scope.limit()} characters: shorten it" }
+        }
+        if !entries.is_empty() { out.push("${scope.name()}:\n${render(entries)}") }
+    }
+    out
+}
+
+pub fn Store.prepare(store: Store, change: Change) -> Change needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let entries = load(store, change.scope)?
+    let entry = change.entry.trim()
+    if change.operation is .Remove { entry = find(entries, entry)? }
+    let ready = Change { scope: change.scope, operation: change.operation, entry }
+    let _ = applied(entries, ready)?
+    ready
+}
+
+pub fn Store.apply(store: Store, change: Change) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    files.make_private_dir(store.dir)?
+    let result = std.sys.Fs.with_lock(std.path.join(store.dir, ".lock"), .Exclusive, { => try_apply(store, change)? })?
+    result?
+}
+
+priv fn try_apply(store: Store, change: Change) -> Result<(), Refused> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = load(store, change.scope)?
+    match try applied(entries, change) {
+        .Ok(next) => {
+            std.sys.Fs.write(path_of(store, change.scope), std.bytes.of_str(render(next)))?
+            .Ok(())
+        }
+        .Err(refused) => .Err(refused.clone())
+    }
+}
+
+priv fn load(store: Store, scope: Scope) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    parse(files.read_if_present(path_of(store, scope))? ?? "")
+}
+
+priv fn path_of(store: Store, scope: Scope) -> str {
+    std.path.join(store.dir, if scope is .User { "user.md" } else { store.project_file })
+}
