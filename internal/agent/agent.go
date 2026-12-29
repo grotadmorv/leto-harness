@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/policy"
@@ -22,9 +23,22 @@ type Tool interface {
 }
 
 type Operation struct {
-	Access policy.Request
-	Run    func(ctx context.Context) (string, error)
+	Access  policy.Request
+	Preview string
+	Run     func(ctx context.Context) (string, error)
 }
+
+type Approver interface {
+	Approve(ctx context.Context, req Approval) (bool, error)
+}
+
+type Approval struct {
+	Tool    string
+	Access  policy.Request
+	Preview string
+}
+
+const maxParallel = 4
 
 type Limits struct {
 	Steps        int
@@ -37,6 +51,7 @@ type Agent struct {
 	ModelName string
 	Tools     []Tool
 	Policy    *policy.Engine
+	Approver  Approver
 	Limits    Limits
 }
 
@@ -78,11 +93,12 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 		}
 
 		results := message.Message{Role: message.Tool}
-		for _, c := range calls {
-			emit(ToolStarted{Call: c})
-			r := a.execute(ctx, c)
-			emit(ToolFinished{Call: c, Result: r})
-			results.Parts = append(results.Parts, r)
+		for len(calls) > 0 {
+			n := a.batchSize(calls)
+			for _, r := range a.runBatch(ctx, calls[:n], emit) {
+				results.Parts = append(results.Parts, r)
+			}
+			calls = calls[n:]
 		}
 		turn.Messages = append(turn.Messages, results)
 		if err := ctx.Err(); err != nil {
@@ -92,24 +108,94 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 	return turn, ErrMaxSteps
 }
 
-func (a *Agent) execute(ctx context.Context, c message.ToolCall) message.ToolResult {
-	result := func(o message.Outcome, content string) message.ToolResult {
-		return message.ToolResult{CallID: c.ID, Outcome: o, Content: content}
+func (a *Agent) tool(name string) Tool {
+	for _, t := range a.Tools {
+		if t.Spec().Name == name {
+			return t
+		}
 	}
-	i := slices.IndexFunc(a.Tools, func(t Tool) bool { return t.Spec().Name == c.Name })
-	if i < 0 {
-		return result(message.Failed, fmt.Sprintf("unknown tool %q", c.Name))
+	return nil
+}
+
+func (a *Agent) batchSize(calls []message.ToolCall) int {
+	n := 0
+	for n < len(calls) {
+		if t := a.tool(calls[n].Name); t == nil || !t.Spec().Parallel {
+			break
+		}
+		n++
 	}
-	op, err := a.Tools[i].Plan(c.Args)
+	return max(n, 1)
+}
+
+func (a *Agent) runBatch(ctx context.Context, calls []message.ToolCall, emit func(Event)) []message.ToolResult {
+	results := make([]message.ToolResult, len(calls))
+	runs := make([]func(context.Context) (string, error), len(calls))
+	for i, c := range calls {
+		emit(ToolStarted{Call: c})
+		runs[i], results[i] = a.authorize(ctx, c)
+	}
+
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxParallel)
+	for i, run := range runs {
+		if run == nil {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			results[i] = perform(ctx, calls[i].ID, run)
+		})
+	}
+	wg.Wait()
+
+	for i, c := range calls {
+		emit(ToolFinished{Call: c, Result: results[i]})
+	}
+	return results
+}
+
+func (a *Agent) authorize(ctx context.Context, c message.ToolCall) (func(context.Context) (string, error), message.ToolResult) {
+	stop := func(o message.Outcome, format string, args ...any) (func(context.Context) (string, error), message.ToolResult) {
+		return nil, message.ToolResult{CallID: c.ID, Outcome: o, Content: fmt.Sprintf(format, args...)}
+	}
+	t := a.tool(c.Name)
+	if t == nil {
+		return stop(message.Failed, "unknown tool %q", c.Name)
+	}
+	op, err := t.Plan(c.Args)
 	if err != nil {
-		return result(message.Failed, err.Error())
+		return stop(message.Failed, "%v", err)
 	}
-	if d := a.Policy.Decide(op.Access); d.Effect != policy.Allow {
-		return result(message.Denied, fmt.Sprintf("%s on %s (rule %s)", op.Access.Action, op.Access.Resource, d.Rule))
+	d := a.Policy.Decide(op.Access)
+	switch d.Effect {
+	case policy.Allow:
+		return op.Run, message.ToolResult{}
+	case policy.Ask:
+		if a.Approver == nil {
+			return stop(message.Denied, "%s on %s needs an approval and nobody can answer", op.Access.Action, op.Access.Resource)
+		}
+		ok, err := a.Approver.Approve(ctx, Approval{Tool: c.Name, Access: op.Access, Preview: op.Preview})
+		if err != nil {
+			return stop(message.Denied, "no approval: %v", err)
+		}
+		if !ok {
+			return stop(message.Denied, "the user refused %s on %s", op.Access.Action, op.Access.Resource)
+		}
+		return op.Run, message.ToolResult{}
+	default:
+		return stop(message.Denied, "%s on %s (rule %s)", op.Access.Action, op.Access.Resource, d.Rule)
 	}
-	out, err := op.Run(ctx)
+}
+
+func perform(ctx context.Context, callID string, run func(context.Context) (string, error)) message.ToolResult {
+	if err := ctx.Err(); err != nil {
+		return message.ToolResult{CallID: callID, Outcome: message.Failed, Content: err.Error()}
+	}
+	out, err := run(ctx)
 	if err != nil {
-		return result(message.Failed, err.Error())
+		return message.ToolResult{CallID: callID, Outcome: message.Failed, Content: err.Error()}
 	}
-	return result(message.OK, out)
+	return message.ToolResult{CallID: callID, Outcome: message.OK, Content: out}
 }

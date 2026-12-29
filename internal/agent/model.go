@@ -22,6 +22,7 @@ type ToolSpec struct {
 	Name        string
 	Description string
 	Schema      json.RawMessage
+	Parallel    bool
 }
 
 type Completion struct {
