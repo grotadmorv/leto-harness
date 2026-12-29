@@ -1,0 +1,11 @@
+Package {
+    name: "explore"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "agent" }
+        Dep { name: "message" }
+        Dep { name: "policy" }
+        Dep { name: "prompt" }
+    ]
+}

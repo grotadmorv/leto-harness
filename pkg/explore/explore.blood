@@ -1,0 +1,45 @@
+namespace explore
+
+@derive(std.Json)
+priv struct Args { task: str }
+
+pub layer WithExplore(move helper: agent.Agent): agent.Toolbox needs { agent.Toolbox, agent.Model, agent.Observer, agent.Interrupt } {
+    fn specs() -> Vec<agent.ToolSpec> {
+        let all = agent.Toolbox.specs()
+        all.push(spec())
+        all
+    }
+
+    fn plan(call: message.ToolCall) -> agent.Plan fails { agent.ToolError } {
+        if call.name == NAME { plan_for(task_of(call.args)?) } else { agent.Toolbox.plan(call)? }
+    }
+
+    fn run(call: message.ToolCall, approved: agent.Plan) -> agent.Output fails { agent.ToolError } {
+        if call.name != NAME { return agent.Toolbox.run(call, approved)? }
+        let task = task_of(call.args)?
+        if plan_for(task) != approved { fail agent.ToolError { reason: "the task changed since it was approved" } }
+        explore(helper, task)?
+    }
+}
+
+priv const NAME: str = "explore"
+
+priv fn spec() -> agent.ToolSpec {
+    agent.ToolSpec {
+        name: NAME
+        description: "Send a read-only helper to search the project; only its short answer enters this conversation. Use it when several files must be read, not for one file or one command. It sees nothing but the task."
+        schema: r#"{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}"#
+        once_per_reply: true
+    }
+}
+
+priv fn task_of(args: str) -> str fails { agent.ToolError } {
+    let given = std.json.decode<Args>(args) catch { bad => fail agent.ToolError { reason: "invalid arguments: $bad" } }
+    let task = given.task.trim()
+    if task.is_empty() { fail agent.ToolError { reason: "task is required" } }
+    task
+}
+
+priv fn plan_for(task: str) -> agent.Plan {
+    agent.Plan { access: policy.Request { action: .Delegate, resource: task.clone() } }
+}

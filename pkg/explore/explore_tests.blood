@@ -1,0 +1,72 @@
+namespace explore
+
+priv fn call(name: str, args: str) -> message.ToolCall { message.ToolCall { id: "1", name: name.clone(), args: args.clone() } }
+
+priv fn open_policy() -> policy.Engine fails { policy.InvalidRule } {
+    policy.Engine.new([policy.Rule { id: "all", effect: .Allow, actions: [.ReadFile, .WriteFile, .Execute, .Delegate], pattern: "*" }])?
+}
+
+priv fn helper() -> agent.Agent fails { policy.InvalidRule } {
+    agent.Agent.new("helper", "small", read_only(open_policy()?)?, agent.Limits { steps: 2, output_tokens: 50, fresh_tokens: 1000 })
+}
+
+priv fn ask(task: str) -> agent.Output needs { agent.Toolbox } fails { agent.ToolError } {
+    let made = call("explore", "{\"task\":\"$task\"}")
+    agent.Toolbox.run(made, agent.Toolbox.plan(made)?)?
+}
+
+priv const TOOLS: [(str, policy.Action); 3] = [("read_file", .ReadFile), ("bash", .Execute), ("write_file", .WriteFile)]
+
+test "only the answer reaches the conversation" {
+    let replies: Vec<agent.Completion> = [
+        agent.Completion.calling([call("explore", r#"{"task":"find it"}"#)])
+        agent.Completion.calling([call("read_file", "a")])
+        agent.Completion.answer("it is in a.go")
+        agent.Completion.answer("done")
+    ]
+    provide { agent.Model.Script(move replies), agent.Toolbox.Echo(TOOLS.to_vec()), agent.Observer.Recorder, agent.Approver.Nobody, agent.Interrupt.Never } {
+        let helping = helper()?
+        provide { WithExplore(move helping) } {
+            let a = agent.Agent.new("main", "big", open_policy()?, agent.Limits { steps: 4, output_tokens: 50, fresh_tokens: 1000 })
+            let turn = a.run([message.Message.from_text(.User, "secret plan")])
+            assert turn.stop == .Answered { finish: .Stop }
+            assert turn.messages[2].parts[0] is .Result { result } && result.content == "it is in a.go"
+            assert turn.usage.total() == 72 && turn.context == 21
+            let sent = agent.Model.TestLog.requests()
+            assert sent[1].model == "small" && sent[1].messages.len() == 2 && sent[1].messages[1].text() == "find it"
+            assert [spec.name.clone() for spec in sent[1].tools] == ["read_file", "bash"].to_vec()
+            assert agent.Observer.TestLog.events().contains(.HelperToolStarted { call: call("read_file", "a") })
+        }
+    }
+}
+
+test "the helper cannot change anything" {
+    let replies: Vec<agent.Completion> = [
+        agent.Completion.calling([call("write_file", "a")])
+        agent.Completion.calling([call("bash", "rm a")])
+        agent.Completion.answer("nothing done")
+    ]
+    provide { agent.Model.Script(move replies), agent.Toolbox.Echo(TOOLS.to_vec()), agent.Observer.Recorder, agent.Interrupt.Never } {
+        let helping = helper()?
+        provide { WithExplore(move helping) } {
+            assert ask("delete a")?.content == "[incomplete: limit reached]\nnothing done"
+            assert agent.Toolbox.TestLog.runs().is_empty()
+            let sent = agent.Model.TestLog.requests()
+            assert sent[2].tools == sent[0].tools
+            let last = sent[2].messages
+            assert last[last.len() - 1].text().starts_with("The step or token limit")
+        }
+    }
+}
+
+test "failures keep their cost and bad tasks are refused" {
+    let replies: Vec<agent.Completion> = [agent.Completion.calling([call("read_file", "a")])]
+    provide { agent.Model.Script(move replies), agent.Toolbox.Echo(TOOLS.to_vec()), agent.Observer.Recorder, agent.Interrupt.Never } {
+        let helping = helper()?
+        provide { WithExplore(move helping) } {
+            let failed = try ask("x")
+            assert failed is .Err(error) && error.usage.total() == 15
+            assert (try agent.Toolbox.plan(call("explore", r#"{"task":" "}"#))).is_err()
+        }
+    }
+}
