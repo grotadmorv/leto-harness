@@ -82,7 +82,7 @@ func run(ctx context.Context) error {
 		Policy:    engine,
 		Limits:    limits,
 	}
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+	if cli.IsTerminal(os.Stdin) {
 		a.Approver = cli.NewPrompter(os.Stdin, os.Stderr)
 	}
 	history := []message.Message{
