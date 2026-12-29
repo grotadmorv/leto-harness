@@ -1,0 +1,56 @@
+namespace sandbox
+
+pub layer Shell.Runc(move setup: Setup): Shell needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Secrecy } {
+    let spare: std.sync.Shared<std.sync.Mutex<Option<Container>>> = no_spare()
+    defer close_spare(move spare)
+
+    fn warm() { refill(setup, spare) }
+
+    fn exec(command: str, writable: bool, is_cancelled: || -> bool) -> Result fails { Broken } {
+        let result = try { run_once(setup, spare, command, writable, is_cancelled)? } catch {
+            Broken { reason } => fail Broken { reason: reason.clone() }
+            std.sys.IoError { kind, path } => fail Broken { reason: files.explain(std.sys.IoError { kind, path: path.clone() }) }
+        }
+        refill(setup, spare)
+        result
+    }
+}
+
+priv fn refill(setup: Setup, spare: std.sync.Shared<std.sync.Mutex<Option<Container>>>) needs { std.sys.Process, std.sys.Fs, std.sys.Random, Secrecy } {
+    let next = try start_next(setup)
+    if move next is .Ok(ready) { swap(spare, .Some(move ready)) }
+}
+
+priv fn start_next(setup: Setup) -> Container needs { std.sys.Process, std.sys.Fs, std.sys.Random, Secrecy } fails { std.sys.IoError } {
+    start(setup, find_secrets(setup.workspace)?, false)?
+}
+
+priv fn run_once(setup: Setup, spare: std.sync.Shared<std.sync.Mutex<Option<Container>>>, command: str, writable: bool, is_cancelled: || -> bool) -> Result
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Secrecy } fails { Broken, std.sys.IoError } {
+    let c = take(setup, spare, writable)?
+    defer discard(move c)
+    c.wait_ready()?
+    c.run(command, setup.limits.timeout_ms, is_cancelled)?
+}
+
+priv fn take(setup: Setup, spare: std.sync.Shared<std.sync.Mutex<Option<Container>>>, writable: bool) -> Container
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random, Secrecy } fails { std.sys.IoError } {
+    let hidden = find_secrets(setup.workspace)?
+    let ready = std.sync.Shared.with_mutex(spare, { mut slot => std.mem.replace(mut slot, .None) })
+    if move ready is .Some(c) {
+        if c.is_usable(hidden, writable) { return c }
+        discard(move c)
+    }
+    start(setup, hidden, writable)?
+}
+
+priv fn swap(spare: std.sync.Shared<std.sync.Mutex<Option<Container>>>, move next: Option<Container>) needs { std.sys.Process, std.sys.Fs } {
+    let old = std.sync.Shared.with_mutex(spare, { mut slot => std.mem.replace(mut slot, move next) })
+    if move old is .Some(stale) { discard(move stale) }
+}
+
+priv fn no_spare() -> std.sync.Shared<std.sync.Mutex<Option<Container>>> { std.sync.Shared.new_mutex<Option<Container>>(.None) }
+
+priv fn close_spare(move spare: std.sync.Shared<std.sync.Mutex<Option<Container>>>) needs { std.sys.Process, std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move spare, { move left => if move left is .Some(c) { discard(move c) } })
+}

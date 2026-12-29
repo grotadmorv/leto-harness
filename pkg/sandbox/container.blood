@@ -1,0 +1,107 @@
+namespace sandbox
+
+priv const READY: str = "ready\n"
+priv const SECOND: u64 = 1_000_000_000
+priv const START_TIMEOUT: u64 = 10 * SECOND
+priv const STOP_TIMEOUT: u64 = 5 * SECOND
+priv const POLL: u64 = SECOND / 20
+priv const SIGKILL: i32 = 9
+
+linear struct Container {
+    id: str
+    bundle: str
+    state: str
+    writable: bool
+    hidden: Vec<Secret>
+    ready: bool
+    child: std.sys.IoChild
+}
+
+priv fn start(setup: Setup, hidden: Vec<Secret>, writable: bool) -> Container
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let id = "leto-${files.random_id()?[0..12]}"
+    let bundle = std.path.join(setup.runtime_dir, id)
+    let state = std.path.join(setup.runtime_dir, "state")
+    let spec = to_spec(setup, Order { id: id.clone(), writable, hidden: [secret.path.clone() for secret in hidden] })
+    files.make_private_dir(setup.runtime_dir)?
+    std.sys.Fs.create_dir_mode(bundle, 0o700)?
+    errdefer remove_bundle(bundle)
+    std.sys.Fs.write("$bundle/config.json", std.bytes.of_str(std.json.encode(spec)))?
+    let child = std.sys.spawn_io(runc(state, ["run", "--bundle", bundle.clone(), "--pid-file", "$bundle/pid", id.clone()]), std.sys.SpawnOptions.piped())?
+    Container { id, bundle, state, writable, hidden: hidden.clone(), ready: false, child: move child }
+}
+
+pub fn Container.wait_ready(mut c: Container) fails { Broken, std.sys.IoError } {
+    let first = std.bytes.Bytes.new()
+    while first.len() < READY.len() {
+        if c.child.read_stdout_within(mut first, START_TIMEOUT)? == 0 { break }
+    }
+    if std.text.from_utf8_lossy(first.view_of()) == READY {
+        c.ready = true
+        return
+    }
+    let reason = std.bytes.Bytes.new()
+    let _ = c.child.read_stderr_within(mut reason, SECOND) ?? 0
+    fail Broken { reason: "runc did not start: ${std.text.from_utf8_lossy(first.view_of())}${std.text.from_utf8_lossy(reason.view_of()).trim()}" }
+}
+
+pub fn Container.run(mut c: Container, command: str, timeout_ms: u64, is_cancelled: || -> bool) -> Result
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let deadline = std.sys.Clock.now() + timeout_ms * 1_000_000
+    c.child.write_all(std.bytes.of_str(command))?
+    c.child.close_stdin()
+    let captured = Captured {}
+    let stopped = ""
+    while stopped.is_empty() {
+        let chunk = std.bytes.Bytes.new()
+        let open = try { c.child.read_stdout_within(mut chunk, POLL)? > 0 } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => true
+            _ => ?
+        }
+        captured.add(chunk.view_of())
+        if !open { break }
+        if captured.is_flood() { stopped = "too much output" }
+        if std.sys.Clock.now() >= deadline { stopped = "timed out after $timeout_ms ms" }
+        if is_cancelled() { stopped = "interrupted by the user" }
+    }
+    let exit_code = if stopped.is_empty() { exit_code_of(c.child.wait_within(STOP_TIMEOUT)?) } else { 137 }
+    Result { output: captured.text(), exit_code, stopped }
+}
+
+priv fn exit_code_of(exit: Option<std.sys.Exit>) -> u8 {
+    match exit {
+        .Some(.Code { code }) => code
+        .Some(.Signal { number }) => 128 + number
+        _ => 137
+    }
+}
+
+pub fn Container.is_usable(mut c: Container, hidden: Vec<Secret>, writable: bool) -> bool {
+    c.writable == writable && c.hidden == hidden && (c.child.try_wait() ?? .Some(.Unknown)).is_none()
+}
+
+priv fn discard(move c: Container) needs { std.sys.Process, std.sys.Fs } {
+    if !c.ready { let _ = (try c.wait_ready()).ok() }
+    let Container { id, bundle, state, child, .. } = move c
+    if (child.try_wait() ?? .None).is_none() { kill(mut child, id, bundle, state) }
+    child.abort()
+    remove_bundle(bundle)
+}
+
+priv fn kill(mut child: std.sys.IoChild, id: str, bundle: str, state: str) needs { std.sys.Process, std.sys.Fs } {
+    let pid = std.text.parse_u64((std.sys.Fs.read_text("$bundle/pid") ?? "").trim()) ?? 0
+    if pid > 1 {
+        std.sys.Process.kill(pid, SIGKILL) ?? ()
+        if (child.wait_within(STOP_TIMEOUT) ?? .None).is_some() { return }
+    }
+    let _ = (try std.sys.Process.run_status(runc(state, ["delete", "--force", id.clone()]))).ok()
+}
+
+priv fn remove_bundle(bundle: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(bundle) ?? () }
+
+priv fn runc(state: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command("runc")
+    for arg in ["--root", state.clone(), "--systemd-cgroup"] { std.sys.arg(mut cmd, arg) }
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd
+}

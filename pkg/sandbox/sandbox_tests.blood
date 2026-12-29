@@ -1,0 +1,151 @@
+namespace sandbox
+
+priv layer Secrecy.Names: Secrecy {
+    fn is_hidden(path: str) -> bool {
+        let name = std.path.file_name(path) ?? path
+        name.starts_with(".env") || name == ".git"
+    }
+}
+
+priv const NORMAL: Limits = Limits { memory: 67_108_864, processes: 32, timeout_ms: 10_000 }
+
+priv fn populate(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["deploy", ".git"] { std.sys.Fs.make_dir_all("$dir/$name")? }
+    std.sys.write_text("$dir/a.txt", "public\n")?
+    for name in [".env.dev", "deploy/.env", ".git/config"] { std.sys.write_text("$dir/$name", "SECRET=1\n")? }
+}
+
+priv fn find(dir: str, limits: Limits) -> Setup needs { std.sys.Env, std.sys.Fs } fails { Broken, std.sys.IoError } {
+    Setup.find("${std.sys.home_dir() ?? "/"}/.local/share/leto/rootfs", dir, limits)?
+}
+
+priv fn output(command: str, writable: bool) -> str needs { Shell } fails { Broken } { Shell.exec(command, writable, { => false })?.output }
+
+test "secrets are found without entering them" {
+    provide { std.sys.MemFs, Secrecy.Names } {
+        populate("/work")?
+        assert [s.path.clone() for s in find_secrets("/work")?] == [".env.dev", ".git", "deploy/.env"].to_vec()
+    }
+}
+
+@tag("runc")
+test "commands run and share nothing but files" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        populate(dir)?
+        let setup = find(dir, NORMAL)?
+        provide { Shell.Runc(move setup) } {
+            assert Shell.exec("cat a.txt; echo oops >&2; echo made > b.txt; exit 3", true, { => false })? == Result { output: "public\noops\n", exit_code: 3 }
+            assert std.sys.Fs.read_text("$dir/b.txt")? == "made\n"
+            assert output("touch /tmp/mark; export X=1", true)? == ""
+            assert output("ls /tmp; echo \"x=$$X\"", true)? == "x=\n"
+        }
+    }
+}
+
+@tag("runc")
+test "the outside is out of reach" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        populate(dir)?
+        let setup = find(dir, NORMAL)?
+        provide { Shell.Runc(move setup) } {
+            for pair in [
+                ("cat .env.dev deploy/.env; ls -A .git", "")
+                ("tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '", "lo\n")
+                ("wget -q -T 2 -O- http://1.1.1.1 2>/dev/null || echo offline", "offline\n")
+                ("touch /etc/x 2>/dev/null || echo readonly", "readonly\n")
+                ("grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status | tr -s '\\t' ' '", "CapEff: 0000000000000000\nCapBnd: 0000000000000000\nNoNewPrivs: 1\nSeccomp: 2\n")
+                ("unshare -U true 2>/dev/null || echo refused", "refused\n")
+                ("mv .env.dev x 2>/dev/null || rm -f .env.dev 2>/dev/null || echo held", "held\n")
+                ("ls -d /home/* /root/* 2>/dev/null | wc -l", "0\n")
+            ] { assert (pair.0.clone(), output(pair.0, true)?) == (pair.0.clone(), pair.1.clone()) }
+        }
+    }
+}
+
+@tag("runc")
+test "a read-only command changes nothing" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        populate(dir)?
+        let setup = find(dir, NORMAL)?
+        provide { Shell.Runc(move setup) } {
+            let got = output("cat a.txt .env.dev; rm -f a.txt; echo x > new; echo x > deploy/new; chmod 777 a.txt; touch /tmp/ok && echo tmp", false)?
+            assert got.starts_with("public\n") && got.ends_with("tmp\n") && !got.contains("SECRET")
+            assert std.sys.Fs.exists("$dir/a.txt")?
+            assert !std.sys.Fs.exists("$dir/new")?
+            assert !std.sys.Fs.exists("$dir/deploy/new")?
+        }
+    }
+}
+
+@tag("runc")
+test "secrets changed while a container waits stay hidden" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        populate(dir)?
+        let setup = find(dir, NORMAL)?
+        provide { Shell.Runc(move setup) } {
+            Shell.warm()
+            std.sys.write_text("$dir/.env.tmp", "SECRET=new")?
+            std.sys.Fs.rename("$dir/.env.tmp", "$dir/.env.dev")?
+            assert output("cat .env.dev", false)? == ""
+            std.sys.write_text("$dir/.env.prod", "SECRET=late")?
+            assert output("cat .env.prod", false)? == ""
+        }
+    }
+}
+
+priv fn is_clean(runtime: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list("$runtime/state")?.is_empty() && std.sys.Fs.list(runtime)?.len() == 1
+}
+
+@tag("runc")
+test "a spare container still starting is cleaned up" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let setup = find(temp.path(), NORMAL)?
+        let runtime = "${setup.runtime_dir}-test-${files.random_id()?}"
+        setup.runtime_dir = runtime.clone()
+        defer std.sys.Fs.remove_tree(runtime)?
+        provide { Shell.Runc(move setup) } { Shell.warm() }
+        assert is_clean(runtime)?
+    }
+}
+
+@tag("runc")
+test "limits stop a command" {
+    provide { std.sys.Host, Secrecy.Names } {
+        let temp = std.r#test.TempDir.with_prefix("sandbox")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        populate(dir)?
+        let setup = find(dir, Limits { memory: 33_554_432, processes: 16, timeout_ms: 700 })?
+        let runtime = "${setup.runtime_dir}-test-${files.random_id()?}"
+        setup.runtime_dir = runtime.clone()
+        defer std.sys.Fs.remove_tree(runtime)?
+        provide { Shell.Runc(move setup) } {
+            let begin = std.sys.Clock.now()
+            let looped = Shell.exec("echo begin; sleep 60 & while :; do :; done", true, { => false })?
+            assert looped.output == "begin\n" && looped.stopped == "timed out after 700 ms"
+            assert std.sys.Clock.now() - begin < 3 * SECOND
+            assert !output("head -c 100m /dev/zero | tail >/dev/null; echo status $$?", true)?.contains("status 0")
+            let forks = output("for i in $$(seq 40); do sleep 5 & done; echo all", true)?
+            assert !forks.contains("all") || forks.contains("fork")
+            let flood = Shell.exec("yes", true, { => false })?
+            assert flood.stopped == "too much output" && flood.output.len() <= KEEP_HEAD + KEEP_TAIL + 100
+            assert Shell.exec("sleep 60", true, { => true })?.stopped == "interrupted by the user"
+        }
+        assert is_clean(runtime)?
+    }
+}
