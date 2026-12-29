@@ -1,0 +1,71 @@
+namespace text
+
+priv const HIDDEN: [(u32, u32); 25] = [
+    (0x00, 0x1F), (0x7F, 0xA0), (0xAD, 0xAD), (0x600, 0x605), (0x61C, 0x61C)
+    (0x6DD, 0x6DD), (0x70F, 0x70F), (0x890, 0x891), (0x8E2, 0x8E2), (0x115F, 0x1160)
+    (0x1680, 0x1680), (0x180E, 0x180E), (0x2000, 0x200F), (0x2028, 0x202F), (0x205F, 0x206F)
+    (0x3000, 0x3000), (0x3164, 0x3164), (0xE000, 0xF8FF), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0)
+    (0xFFF0, 0xFFFB), (0x110BD, 0x110CD), (0x13430, 0x1343F), (0x1BCA0, 0x1D17A), (0xE0000, 0x10FFFF)
+]
+
+pub fn is_visible(c: std.text.Char) -> bool {
+    let code: u32 = c
+    for range in HIDDEN {
+        if code >= range.0 && code <= range.1 { return false }
+    }
+    true
+}
+
+pub fn is_visible_line(s: str) -> bool {
+    for c in s.chars() {
+        if !is_visible(c) { return false }
+    }
+    true
+}
+
+pub fn reveal(s: str) -> str {
+    let out = std.text.Builder.new()
+    for c in s.chars() {
+        if is_visible(c) || c == '\n' || c == '\t' {
+            out.push_char(c)
+        } else {
+            let code: u32 = c
+            out.push_str("<U+")
+            out.push_hex(code.to_u64(), 4, .Upper)
+            out.push_str(">")
+        }
+    }
+    out.finish()
+}
+
+pub fn without_controls(s: str) -> str {
+    let out = std.text.Builder.new()
+    for c in s.chars() {
+        let code: u32 = c
+        let is_control = code < 0x20 || (code >= 0x7F && code < 0xA0)
+        if !is_control || c == '\n' || c == '\t' { out.push_char(c) }
+    }
+    out.finish()
+}
+
+pub fn shorten(s: str, limit: u64, end: str) -> str {
+    let out = std.text.Builder.new()
+    let count: u64 = 0
+    for c in s.chars() {
+        if count == limit {
+            out.push_str(end)
+            break
+        }
+        out.push_char(c)
+        count += 1
+    }
+    out.finish()
+}
+
+pub fn unquote(s: str) -> str {
+    let n = s.len()
+    if n < 2 { return s.clone() }
+    let quote = s.byte(0)
+    if (quote == '"' || quote == '\'') && s.byte(n - 1) == quote { return s[1..n - 1].clone() }
+    s.clone()
+}

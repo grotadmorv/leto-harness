@@ -1,0 +1,25 @@
+namespace text
+
+test "hidden characters are revealed" {
+    assert reveal("a\u{202e}b\n\tc\u{1b}[1m") == "a<U+202E>b\n\tc<U+001B>[1m"
+    assert reveal("é 漢 …") == "é 漢 …"
+    assert is_visible_line("answers in French, é")
+    assert !is_visible_line("two\nlines")
+    assert !is_visible_line("hidden\u{202e}")
+}
+
+test "terminal controls are removed" {
+    assert without_controls("a\u{1b}[31mb\r\n\tc") == "a[31mb\n\tc"
+}
+
+test "long text is cut on characters" {
+    assert shorten("ééé", 2, "...") == "éé..."
+    assert shorten("ééé", 3, "...") == "ééé"
+}
+
+test "matching quotes are removed once" {
+    assert unquote("\"two=2\"") == "two=2"
+    assert unquote("'x'") == "x"
+    assert unquote("\"x'") == "\"x'"
+    assert unquote("\"") == "\""
+}
