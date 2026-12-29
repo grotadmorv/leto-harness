@@ -11,6 +11,8 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
+const maxArgs = 100
+
 type Runner interface {
 	Run(ctx context.Context, history []message.Message, emit func(agent.Event)) (agent.Turn, error)
 }
@@ -30,12 +32,12 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 			io.WriteString(out, printable(e.Text))
 		case agent.ToolStarted:
 			endLine()
-			fmt.Fprintf(info, "-> %s %s\n", printable(e.Call.Name), printable(e.Call.Args))
+			fmt.Fprintf(info, "-> %s %s\n", visible(e.Call.Name), shorten(visible(e.Call.Args)))
 		case agent.ToolFinished:
 			if e.Result.Outcome == message.OK {
 				fmt.Fprintf(info, "<- ok, %d bytes\n", len(e.Result.Content))
 			} else {
-				fmt.Fprintf(info, "<- %s: %s\n", e.Result.Outcome, printable(e.Result.Content))
+				fmt.Fprintf(info, "<- %s: %s\n", e.Result.Outcome, visible(e.Result.Content))
 			}
 		}
 	})
@@ -50,6 +52,13 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 		fmt.Fprintf(info, "warning: the answer may be incomplete (%s)\n", turn.Finish)
 	}
 	return nil
+}
+
+func shorten(s string) string {
+	if r := []rune(s); len(r) > maxArgs {
+		return string(r[:maxArgs]) + "..."
+	}
+	return s
 }
 
 func printable(s string) string {
