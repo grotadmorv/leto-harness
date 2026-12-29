@@ -1,0 +1,63 @@
+namespace prompt
+
+pub struct Context {
+    pub instructions: str = ""
+    pub memory: str = ""
+    pub skills: str = ""
+}
+
+pub fn open(context: Context) -> Vec<message.Message> {
+    let history = [message.Message.from_text(.System, SYSTEM.trim())].to_vec()
+    if !context.instructions.is_empty() { history = ask(history, wrap(.Instructions, context.instructions)) }
+    if !context.memory.is_empty() { history = ask(history, wrap(.Memory, context.memory)) }
+    if !context.skills.is_empty() { history = ask(history, wrap(.Skills, "$SKILLS_HINT${context.skills}")) }
+    history
+}
+
+pub fn ask(history: [message.Message], question: str) -> Vec<message.Message> {
+    let next = history.to_vec()
+    let count = next.len()
+    if count > 0 && next[count - 1].role is .User {
+        next[count - 1].parts.push(.Text { text: question.clone() })
+    } else {
+        next.push(message.Message.from_text(.User, question))
+    }
+    next
+}
+
+pub fn close(history: [message.Message], reason: str) -> Vec<message.Message> {
+    let next = history.to_vec()
+    if next.is_empty() || !(next[next.len() - 1].role is .Assistant) {
+        next.push(message.Message.from_text(.Assistant, "[stopped: $reason]"))
+    }
+    next
+}
+
+pub fn ask_summary(history: [message.Message]) -> Vec<message.Message> { ask(history, COMPACTION.trim()) }
+
+pub fn ask_conclusion(history: [message.Message]) -> Vec<message.Message> {
+    ask(close(history, "limit reached"), CONCLUSION)
+}
+
+pub fn restart(history: [message.Message], summary: str) -> Vec<message.Message> requires history.len() >= 3 {
+    let opening_parts = history[1].parts.clone()
+    let kept: Vec<message.Part> = []
+    for i in 0..opening_parts.len() - 1 {
+        if is_context(opening_parts[i]) { kept.push(opening_parts[i].clone()) }
+    }
+    kept.push(.Text { text: wrap(.Summary, summary) })
+    if last_question(history) is .Some(question) { kept.push(question.clone()) }
+    [
+        history[0].clone()
+        message.Message { role: .User, parts: kept }
+        message.Message.from_text(.Assistant, history[history.len() - 1].text())
+    ].to_vec()
+}
+
+priv fn last_question(history: [message.Message]) -> Option<message.Part> {
+    let found: Option<message.Part> = .None
+    for m in history {
+        if m.role is .User && !m.parts.is_empty() { found = .Some(m.parts[m.parts.len() - 1].clone()) }
+    }
+    found
+}

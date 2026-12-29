@@ -1,0 +1,30 @@
+namespace prompt
+
+@derive(Copy, Eq)
+priv enum Section { Instructions, Memory, Skills, Summary }
+
+priv const CONTEXT_SECTIONS: [Section; 3] = [.Instructions, .Memory, .Skills]
+
+priv fn tag(section: Section) -> str {
+    match section {
+        .Instructions => "project_instructions"
+        .Memory => "memory"
+        .Skills => "skills"
+        .Summary => "summary_of_earlier_conversation"
+    }
+}
+
+priv fn opening(section: Section) -> str { "<${tag(section)}>\n" }
+
+priv fn wrap(section: Section, text: str) -> str {
+    let end = if text.ends_with("\n") { "" } else { "\n" }
+    "${opening(section)}$text$end</${tag(section)}>\n\n"
+}
+
+priv fn is_context(part: message.Part) -> bool {
+    let .Text { text } = part else { return false }
+    for section in CONTEXT_SECTIONS {
+        if text.starts_with(opening(section)) { return true }
+    }
+    false
+}
