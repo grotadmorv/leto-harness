@@ -1,0 +1,40 @@
+namespace curl
+
+priv const POLL: u64 = 50_000_000
+priv const STOP_TIMEOUT: u64 = 5_000_000_000
+
+pub layer Curl: openrouter.Transport needs { std.sys.Process, agent.Interrupt } {
+    fn post(url: str, key: str, body: str, receive: [u8] -> bool) -> Option<u64> fails { openrouter.TransportError } {
+        try { exchange(to_config(url, key, body), receive)? } catch {
+            std.sys.IoError { kind, path } => fail broken(files.explain(std.sys.IoError { kind, path: path.clone() }))
+            openrouter.TransportError { reason } => fail broken(reason)
+        }
+    }
+}
+
+priv fn exchange(config: str, receive: [u8] -> bool) -> Option<u64>
+    needs { std.sys.Process, agent.Interrupt } fails { std.sys.IoError, openrouter.TransportError } {
+    let cmd = std.sys.command("curl")
+    for arg in ["-q", "-K", "-"] { std.sys.arg(mut cmd, arg) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    defer child.abort()
+    child.write_all(std.bytes.of_str(config))?
+    child.close_stdin()
+    while true {
+        if agent.Interrupt.is_requested() { fail broken("interrupted") }
+        let chunk = std.bytes.Bytes.new()
+        let open = try { child.read_stdout_within(mut chunk, POLL)? > 0 } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => true
+            _ => ?
+        }
+        if !open { break }
+        if chunk.len() > 0 && !receive(chunk.view_of()) { return .None }
+    }
+    let said = std.bytes.Bytes.new()
+    while child.read_stderr_within(mut said, STOP_TIMEOUT)? > 0 {}
+    let report = std.text.from_utf8_lossy(said.view_of())
+    if !(child.wait_within(STOP_TIMEOUT)? is .Some(.Code { code: 0 })) { fail broken(report.trim()) }
+    .Some(std.text.parse_u64(report.trim()) catch { _ => fail broken("curl gave no status") })
+}
+
+priv fn broken(reason: str) -> openrouter.TransportError { openrouter.TransportError { reason: reason.clone() } }

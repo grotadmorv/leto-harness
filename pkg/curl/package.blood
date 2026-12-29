@@ -1,0 +1,11 @@
+Package {
+    name: "curl"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process]
+    deps: [
+        Dep { name: "agent" }
+        Dep { name: "files" }
+        Dep { name: "openrouter" }
+    ]
+}

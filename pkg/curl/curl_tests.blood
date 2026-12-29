@@ -1,0 +1,49 @@
+namespace curl
+
+test "values cannot escape the curl configuration" {
+    let config = to_config("https://x", "k", "{\"a\":\"b\\n\"}\nurl = \"https://evil\"")
+    assert std.text.count(config, "\nurl = ") == 1
+    assert config.contains(r#"data-raw = "{\"a\":\"b\\n\"}\nurl = \"https://evil\""#)
+}
+
+priv layer Interrupt.Now: agent.Interrupt {
+    fn is_requested() -> bool { true }
+}
+
+priv fn gather(url: str, body: str) -> (Option<u64>, str) needs { openrouter.Transport } fails { openrouter.TransportError } {
+    let got = std.bytes.Bytes.new()
+    let status = openrouter.Transport.post(url, "secret", body, { bytes =>
+        got.push_bytes(bytes)
+        true
+    })?
+    (status, std.text.from_utf8_lossy(got.view_of()))
+}
+
+@tag("http")
+test "a request is sent and its reply streamed" {
+    provide { std.sys.Host, agent.Interrupt.Never, Curl } {
+        let base = std.sys.Env.var("LETO_TEST_URL") ?? "http://127.0.0.1:18080"
+        let body = "{\"text\":\"é \\\"q\\\" \\n\\t@file\"}"
+        assert gather("$base/echo", body)? == (.Some(200), "Bearer secret\n$body")
+        assert gather("$base/missing", "{}")?.0 == .Some(404)
+        let first = openrouter.Transport.post("$base/slow", "secret", "{}", { _ => false })?
+        assert first.is_none()
+        let begin = std.sys.Clock.now()
+        let seen: Vec<u64> = []
+        let _ = openrouter.Transport.post("$base/slow", "secret", "{}", { _ =>
+            seen.push(std.sys.Clock.now() - begin)
+            true
+        })?
+        assert seen.len() == 2 && seen[1] - seen[0] > 500_000_000
+    }
+}
+
+test "failures and interruptions are reported" {
+    provide { std.sys.Host, agent.Interrupt.Never, Curl } {
+        let failed = try gather("http://127.0.0.1:1/", "{}")
+        assert failed is .Err(error) && error.reason.contains("curl: (7)")
+    }
+    provide { std.sys.Host, Interrupt.Now, Curl } {
+        assert (try gather("http://127.0.0.1:1/", "{}")) is .Err(error) && error.reason == "interrupted"
+    }
+}

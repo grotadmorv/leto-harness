@@ -1,0 +1,23 @@
+namespace curl
+
+priv const CONNECT_TIMEOUT_SECONDS: u64 = 30
+
+priv fn to_config(url: str, key: str, body: str) -> str {
+    let out = ""
+    for flag in ["silent", "show-error", "no-buffer"] { out.push("$flag\n") }
+    for option in [
+        ("connect-timeout", "$CONNECT_TIMEOUT_SECONDS")
+        ("proto", "=https,http")
+        ("url", url.clone())
+        ("header", "Authorization: Bearer $key")
+        ("header", "Content-Type: application/json")
+        ("header", "Expect:")
+        ("data-raw", body.clone())
+        ("write-out", "%{stderr}%{http_code}")
+    ] { out.push("${option.0} = \"${quote(option.1)}\"\n") }
+    out
+}
+
+priv fn quote(value: str) -> str {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
