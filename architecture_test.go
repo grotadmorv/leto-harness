@@ -15,7 +15,9 @@ const internalPath = "github.com/grotadmorv/leto-harness/internal/"
 
 var allowedImports = map[string][]string{
 	"message":    {},
-	"agent":      {"message"},
+	"policy":     {},
+	"agent":      {"message", "policy"},
+	"tool":       {"agent", "policy"},
 	"openrouter": {"agent", "message"},
 	"cli":        {"agent", "message"},
 }
