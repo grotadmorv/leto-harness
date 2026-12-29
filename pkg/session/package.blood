@@ -1,0 +1,10 @@
+Package {
+    name: "session"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Fs, .Env, .Random]
+    deps: [
+        Dep { name: "files" }
+        Dep { name: "message" }
+    ]
+}

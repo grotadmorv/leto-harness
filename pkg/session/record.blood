@@ -1,0 +1,68 @@
+namespace session
+
+priv const VERSION: u64 = 1
+
+@derive(std.Json)
+priv struct Record {
+    kind: str
+    time: str = ""
+    @std.Json(omit_empty) version: Option<u64> = .None
+    @std.Json(omit_empty) id: str = ""
+    @std.Json(omit_empty) workspace: str = ""
+    @std.Json(omit_empty) messages: Vec<RecordMessage> = []
+}
+
+@derive(std.Json)
+priv struct RecordMessage {
+    role: str
+    parts: Vec<RecordPart>
+}
+
+@derive(std.Json)
+priv struct RecordPart {
+    kind: str
+    @std.Json(omit_empty) id: str = ""
+    @std.Json(omit_empty) name: str = ""
+    @std.Json(omit_empty) outcome: str = ""
+    text: str
+}
+
+priv fn to_records(messages: [message.Message]) -> Vec<RecordMessage> {
+    [RecordMessage { role: m.role.name(), parts: [to_record(part) for part in m.parts] } for m in messages]
+}
+
+priv fn to_record(part: message.Part) -> RecordPart {
+    match part {
+        .Text { text } => RecordPart { kind: "text", text: text.clone() }
+        .Call { call } => RecordPart { kind: "call", id: call.id.clone(), name: call.name.clone(), text: call.args.clone() }
+        .Result { result } => RecordPart {
+            kind: "result"
+            id: result.call_id.clone()
+            outcome: result.outcome.name()
+            text: result.content.clone()
+        }
+    }
+}
+
+priv fn from_records(records: [RecordMessage]) -> Vec<message.Message> fails { Damaged } {
+    let messages: Vec<message.Message> = []
+    for record in records {
+        let .Some(role) = message.Role.from_name(record.role) else { fail Damaged { reason: "unknown role ${record.role}" } }
+        let parts: Vec<message.Part> = []
+        for part in record.parts { parts.push(from_record(part)?) }
+        messages.push(message.Message { role, parts })
+    }
+    messages
+}
+
+priv fn from_record(part: RecordPart) -> message.Part fails { Damaged } {
+    match part.kind {
+        "text" => .Text { text: part.text.clone() }
+        "call" => .Call { call: message.ToolCall { id: part.id.clone(), name: part.name.clone(), args: part.text.clone() } }
+        "result" => {
+            let .Some(outcome) = message.Outcome.from_name(part.outcome) else { fail Damaged { reason: "unknown outcome ${part.outcome}" } }
+            .Result { result: message.ToolResult { call_id: part.id.clone(), outcome, content: part.text.clone() } }
+        }
+        _ => fail Damaged { reason: "unknown part ${part.kind}" }
+    }
+}

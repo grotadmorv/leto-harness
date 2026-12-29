@@ -1,0 +1,125 @@
+namespace session
+
+priv fn say(role: message.Role, text: str) -> message.Message { message.Message.from_text(role, text) }
+
+priv fn first() -> Vec<message.Message> {
+    [
+        say(.System, "rules")
+        say(.User, "read a")
+        message.Message { role: .Assistant, parts: [
+            .Text { text: "ok" }
+            .Call { call: message.ToolCall { id: "1", name: "read_file", args: r#"{"path":"a"}"# } }
+        ] }
+        message.Message { role: .Tool, parts: [.Result { result: message.ToolResult { call_id: "1", outcome: .Denied, content: "no\n" } }] }
+        say(.Assistant, "refused")
+    ]
+}
+
+priv fn followed(history: [message.Message], question: str, answer: str) -> Vec<message.Message> {
+    let next = history.to_vec()
+    next.push(say(.User, question))
+    next.push(say(.Assistant, answer))
+    next
+}
+
+priv fn save(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { AlreadyOpen, std.sys.IoError } {
+    let s = Session.new(dir, "/project")?
+    defer s.close()
+    s.append(first())?
+    s.append(followed(first(), "again", "done"))?
+    s.append(followed(first(), "again", "done"))?
+    s.id.clone()
+}
+
+priv enum Opened { Resumed { id: str, history: Vec<message.Message> }, NoneSaved, AlreadyOpen, Damaged, Broken }
+
+priv fn reopen(dir: str, workspace: str) -> Opened needs { std.sys.Fs } {
+    try {
+        let (s, history) = Session.latest(dir, workspace)?
+        let id = s.id.clone()
+        s.close()
+        .Resumed { id, history }
+    } catch {
+        NoneSaved {} => .NoneSaved
+        AlreadyOpen {} => .AlreadyOpen
+        Damaged { .. } => .Damaged
+        std.sys.IoError { .. } => .Broken
+    }
+}
+
+priv fn history_in(dir: str) -> Vec<message.Message> needs { std.sys.Fs } {
+    match reopen(dir, "/project") {
+        .Resumed { history, .. } => history.clone()
+        _ => []
+    }
+}
+
+priv fn only_file(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = project_dir(dir, "/project")
+    std.path.join(folder, std.sys.Fs.list(folder)?[0].name)
+}
+
+test "a conversation is resumed and compacted" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("session")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let id = save(dir)?
+        assert reopen(dir, "/project") is .Resumed { id: same, .. } && same == id
+        assert history_in(dir) == followed(first(), "again", "done")
+        assert reopen(dir, "/other") is .NoneSaved
+        let short = [say(.System, "rules"), say(.User, "summary"), say(.Assistant, "done")].to_vec()
+        let (s, _) = Session.latest(dir, "/project")?
+        defer s.close()
+        assert reopen(dir, "/project") is .AlreadyOpen
+        s.compact(short)?
+        s.append(followed(short, "next", "yes"))?
+        let raw = std.sys.Fs.read_text(only_file(dir)?)?
+        assert replay(raw, "/project")?.history == followed(short, "next", "yes")
+    }
+}
+
+test "a torn last line is dropped" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("session")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let _ = save(dir)?
+        let path = only_file(dir)?
+        assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+        let whole = std.sys.Fs.read_text(path)?
+        std.sys.write_text(path, "$whole{\"kind\":\"turn\",\"messages\":[{\"ro")?
+        assert history_in(dir) == followed(first(), "again", "done")
+        assert std.sys.Fs.read_text(path)? == whole
+    }
+}
+
+test "a damaged file is refused" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("session")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let _ = save(dir)?
+        for content in ["", "{}\n", "not json\n"] {
+            std.sys.write_text(only_file(dir)?, content)?
+            assert reopen(dir, "/project") is .Damaged
+        }
+    }
+}
+
+test "nothing is created before the first turn" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let s = Session.new("/data", "/project")?
+        s.close()
+        assert !std.sys.Fs.exists("/data")?
+    }
+}
+
+test "files written by the first version of leto are readable" {
+    let raw = std.text.join([
+        r#"{"kind":"start","time":"2026-12-29T10:00:00Z","version":1,"id":"X","workspace":"/project"}"#
+        r#"{"kind":"turn","time":"2026-12-29T10:00:01Z","messages":[{"role":"user","parts":[{"kind":"text","text":"hi"}]}]}"#
+        ""
+    ], "\n")
+    assert replay(raw, "/project")?.history == [say(.User, "hi")]
+}
