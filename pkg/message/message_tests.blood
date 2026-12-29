@@ -1,0 +1,20 @@
+namespace message
+
+test "text joins the text parts only" {
+    let m = Message { role: .Assistant, parts: [
+        .Text { text: "a" }
+        .Call { call: ToolCall { id: "1", name: "read_file", args: "{}" } }
+        .Text { text: "b" }
+    ] }
+    assert m.text() == "ab"
+    assert m.tool_calls() == [ToolCall { id: "1", name: "read_file", args: "{}" }]
+}
+
+test "names survive a round trip" {
+    let roles: Vec<Role> = [.System, .User, .Assistant, .Tool]
+    for role in roles { assert Role.from_name(role.name()) == .Some(role) }
+    let outcomes: Vec<Outcome> = [.Ok, .Failed, .Denied]
+    for outcome in outcomes { assert Outcome.from_name(outcome.name()) == .Some(outcome) }
+    assert Role.from_name("oracle").is_none()
+    assert Outcome.from_name("maybe").is_none()
+}

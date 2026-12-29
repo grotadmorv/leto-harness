@@ -1,0 +1,90 @@
+namespace message
+
+@derive(Copy, Eq, Show)
+pub enum Role { System, User, Assistant, Tool }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Ok, Failed, Denied }
+
+@derive(Eq, Show)
+pub struct ToolCall {
+    pub id: str
+    pub name: str
+    pub args: str
+}
+
+@derive(Eq, Show)
+pub struct ToolResult {
+    pub call_id: str
+    pub outcome: Outcome
+    pub content: str
+}
+
+@derive(Eq, Show)
+pub enum Part {
+    Text { text: str }
+    Call { call: ToolCall }
+    Result { result: ToolResult }
+}
+
+@derive(Eq, Show)
+pub struct Message {
+    pub role: Role
+    pub parts: Vec<Part>
+}
+
+pub fn Role.name(role: Role) -> str {
+    match role {
+        .System => "system"
+        .User => "user"
+        .Assistant => "assistant"
+        .Tool => "tool"
+    }
+}
+
+pub fn Role.from_name(name: str) -> Option<Role> {
+    match name {
+        "system" => .Some(.System)
+        "user" => .Some(.User)
+        "assistant" => .Some(.Assistant)
+        "tool" => .Some(.Tool)
+        _ => .None
+    }
+}
+
+pub fn Outcome.name(outcome: Outcome) -> str {
+    match outcome {
+        .Ok => "ok"
+        .Failed => "failed"
+        .Denied => "denied"
+    }
+}
+
+pub fn Outcome.from_name(name: str) -> Option<Outcome> {
+    match name {
+        "ok" => .Some(.Ok)
+        "failed" => .Some(.Failed)
+        "denied" => .Some(.Denied)
+        _ => .None
+    }
+}
+
+pub fn Message.from_text(role: Role, text: str) -> Message {
+    Message { role, parts: [.Text { text: text.clone() }] }
+}
+
+pub fn Message.text(m: Message) -> str {
+    let out = ""
+    for part in m.parts {
+        if part is .Text { text } { out.push(text) }
+    }
+    out
+}
+
+pub fn Message.tool_calls(m: Message) -> Vec<ToolCall> {
+    let calls: Vec<ToolCall> = []
+    for part in m.parts {
+        if part is .Call { call } { calls.push(call.clone()) }
+    }
+    calls
+}
