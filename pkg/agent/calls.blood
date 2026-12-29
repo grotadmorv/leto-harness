@@ -1,0 +1,93 @@
+namespace agent
+
+priv struct Batch {
+    results: Vec<message.Part> = []
+    usage: Usage = Usage {}
+    stop: Option<Stop> = .None
+}
+
+priv enum Permission {
+    Granted { plan: Plan }
+    Refused { outcome: message.Outcome, reason: str }
+    Unanswered { access: policy.Request }
+}
+
+priv fn run_calls(mut a: Agent, calls: [message.ToolCall]) -> Batch needs { Toolbox, Approver, Observer, Interrupt } {
+    let batch = Batch {}
+    let specs = Toolbox.specs()
+    let used: Set<str> = Set.new()
+    for call in calls {
+        if batch.stop.is_some() {
+            batch.results.push(result(call, .Failed, "not run"))
+            continue
+        }
+        Observer.notice(.ToolStarted { call: call.clone() })
+        let repeated = !used.insert(call.name.clone())
+        match authorize(mut a, specs, call, repeated) {
+            .Granted { plan } => perform(mut batch, call, plan)
+            .Refused { outcome, reason } => finish(mut batch, call, outcome, reason)
+            .Unanswered { access } => {
+                batch.results.push(result(call, .Failed, "not run"))
+                batch.stop = .Some(.NoApproval { access: access.clone() })
+            }
+        }
+        if Interrupt.is_requested() { batch.stop = .Some(.Interrupted) }
+    }
+    batch
+}
+
+priv fn authorize(mut a: Agent, specs: [ToolSpec], call: message.ToolCall, repeated: bool) -> Permission needs { Toolbox, Approver } {
+    let known = specs.find_index({ spec => spec.name == call.name })
+    let .Some(at) = known else {
+        return .Refused { outcome: .Failed, reason: "unknown tool \"${call.name}\"" }
+    }
+    if repeated && specs[at].once_per_reply {
+        return .Refused { outcome: .Failed, reason: "only one ${call.name} per reply: use this result first" }
+    }
+    let plan = try { Toolbox.plan(call)? } catch {
+        ToolError { reason, .. } => { return .Refused { outcome: .Failed, reason: reason.clone() } }
+    }
+    let target = "${plan.access.action.name()} on ${plan.access.resource}"
+    let decision = a.policy.decide(plan.access)
+    match decision.effect {
+        .Allow => .Granted { plan }
+        .Deny => .Refused { outcome: .Denied, reason: "$target (rule ${decision.rule})" }
+        .Ask => {
+            if a.granted.contains(plan.access) { return .Granted { plan } }
+            let answer = try { Approver.ask(Approval { tool: call.name.clone(), plan: plan.clone() })? } catch {
+                NoAnswer {} => { return .Unanswered { access: plan.access.clone() } }
+            }
+            if answer is .Refuse {
+                return .Refused { outcome: .Denied, reason: "the user refused $target, do not retry" }
+            }
+            if answer is .AllowSession { a.granted.push(plan.access.clone()) }
+            .Granted { plan }
+        }
+    }
+}
+
+priv fn perform(mut batch: Batch, call: message.ToolCall, plan: Plan) needs { Toolbox, Observer, Interrupt } {
+    if Interrupt.is_requested() {
+        finish(mut batch, call, .Failed, "interrupted")
+        return
+    }
+    match try Toolbox.run(call, plan) {
+        .Ok(output) => {
+            batch.usage = batch.usage.plus(output.usage)
+            finish(mut batch, call, .Ok, output.content)
+        }
+        .Err(error) => {
+            batch.usage = batch.usage.plus(error.usage)
+            finish(mut batch, call, .Failed, error.reason)
+        }
+    }
+}
+
+priv fn finish(mut batch: Batch, call: message.ToolCall, outcome: message.Outcome, content: str) needs { Observer } {
+    batch.results.push(result(call, outcome, content))
+    Observer.notice(.ToolFinished { result: message.ToolResult { call_id: call.id.clone(), outcome, content: content.clone() } })
+}
+
+priv fn result(call: message.ToolCall, outcome: message.Outcome, content: str) -> message.Part {
+    .Result { result: message.ToolResult { call_id: call.id.clone(), outcome, content: content.clone() } }
+}

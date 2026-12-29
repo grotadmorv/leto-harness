@@ -1,0 +1,58 @@
+namespace agent
+
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub steps: u64
+    pub output_tokens: u64
+    pub fresh_tokens: u64
+}
+
+pub struct Agent {
+    pub session: str
+    pub model: str
+    pub policy: policy.Engine
+    pub limits: Limits
+    priv granted: Vec<policy.Request> = []
+}
+
+pub fn Agent.new(session: str, model: str, engine: policy.Engine, limits: Limits) -> Agent {
+    Agent { session: session.clone(), model: model.clone(), policy: engine.clone(), limits }
+}
+
+pub fn Agent.run(mut a: Agent, history: [message.Message]) -> Turn needs { Model, Toolbox, Approver, Observer, Interrupt } {
+    let turn = Turn { messages: history.to_vec(), stop: .StepLimit }
+    for _ in 0..a.limits.steps {
+        if step(mut a, mut turn) is .Some(stop) {
+            turn.stop = stop.clone()
+            break
+        }
+    }
+    turn
+}
+
+pub fn Agent.request(a: Agent, messages: [message.Message]) -> Request needs { Toolbox } {
+    Request {
+        session: a.session.clone()
+        model: a.model.clone()
+        messages: messages.to_vec()
+        tools: Toolbox.specs()
+        max_tokens: a.limits.output_tokens
+    }
+}
+
+priv fn step(mut a: Agent, mut turn: Turn) -> Option<Stop> needs { Model, Toolbox, Approver, Observer, Interrupt } {
+    if turn.usage.fresh() >= a.limits.fresh_tokens { return .Some(.BudgetSpent) }
+    let reply = try { Model.stream(a.request(turn.messages), { text => Observer.notice(.TextDelta { text: text.clone() }) })? } catch {
+        error => { return .Some(if Interrupt.is_requested() { .Interrupted } else { .ModelFailed { error: error.clone() } }) }
+    }
+    turn.usage = turn.usage.plus(reply.usage)
+    turn.context = reply.usage.total()
+    let calls = reply.message.tool_calls()
+    if !calls.is_empty() && reply.finish is .Length | .Filtered { return .Some(.CutCall) }
+    turn.messages.push(reply.message.clone())
+    if calls.is_empty() { return .Some(.Answered { finish: reply.finish }) }
+    let batch = run_calls(mut a, calls)
+    turn.usage = turn.usage.plus(batch.usage)
+    turn.messages.push(message.Message { role: .Tool, parts: batch.results.clone() })
+    batch.stop.clone()
+}

@@ -1,0 +1,14 @@
+namespace agent
+
+@derive(Eq, Show)
+pub struct Summary {
+    pub text: Option<str>
+    pub usage: Usage
+}
+
+pub fn Agent.summarize(a: Agent, request: [message.Message]) -> Summary needs { Model, Toolbox } fails { ModelError } {
+    let reply = Model.stream(a.request(request), { _text => () })?
+    let text = reply.message.text()
+    let is_usable = reply.finish is .Stop && !text.is_empty() && reply.message.tool_calls().is_empty()
+    Summary { text: if is_usable { .Some(text) } else { .None }, usage: reply.usage }
+}
