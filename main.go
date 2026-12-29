@@ -26,12 +26,12 @@ const (
 var limits = agent.Limits{Steps: 8, OutputTokens: 1024, TotalTokens: 20_000}
 
 var rules = []policy.Rule{
-	{ID: "read-workspace", Effect: policy.Allow, Action: policy.ReadFile, Pattern: "*"},
-	{ID: "no-env", Effect: policy.Deny, Action: policy.ReadFile, Pattern: ".env*"},
-	{ID: "no-git", Effect: policy.Deny, Action: policy.ReadFile, Pattern: ".git"},
-	{ID: "no-ssh", Effect: policy.Deny, Action: policy.ReadFile, Pattern: ".ssh"},
-	{ID: "no-pem", Effect: policy.Deny, Action: policy.ReadFile, Pattern: "*.pem"},
-	{ID: "no-key", Effect: policy.Deny, Action: policy.ReadFile, Pattern: "*.key"},
+	{ID: "read-workspace", Effect: policy.Allow, Actions: []policy.Action{policy.ReadFile}, Pattern: "*"},
+	{ID: "no-env", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: ".env*"},
+	{ID: "no-git", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: ".git"},
+	{ID: "no-ssh", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: ".ssh"},
+	{ID: "no-pem", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: "*.pem"},
+	{ID: "no-key", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: "*.key"},
 }
 
 func main() {

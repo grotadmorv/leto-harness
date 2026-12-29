@@ -46,8 +46,8 @@ func calls(cs ...message.ToolCall) Completion {
 func newAgent(t *testing.T, replies ...Completion) (*Agent, *scriptedModel, *echoTool) {
 	t.Helper()
 	p, err := policy.New(
-		policy.Rule{ID: "all", Effect: policy.Allow, Action: policy.ReadFile, Pattern: "*"},
-		policy.Rule{ID: "secret", Effect: policy.Deny, Action: policy.ReadFile, Pattern: "secret"},
+		policy.Rule{ID: "all", Effect: policy.Allow, Actions: []policy.Action{policy.ReadFile}, Pattern: "*"},
+		policy.Rule{ID: "secret", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: "secret"},
 	)
 	if err != nil {
 		t.Fatal(err)

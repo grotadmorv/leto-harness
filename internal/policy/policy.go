@@ -3,12 +3,16 @@ package policy
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 )
 
 type Action string
 
-const ReadFile Action = "fs.read"
+const (
+	ReadFile  Action = "fs.read"
+	WriteFile Action = "fs.write"
+)
 
 type Request struct {
 	Action   Action
@@ -19,13 +23,14 @@ type Effect string
 
 const (
 	Deny  Effect = "deny"
+	Ask   Effect = "ask"
 	Allow Effect = "allow"
 )
 
 type Rule struct {
 	ID      string
 	Effect  Effect
-	Action  Action
+	Actions []Action
 	Pattern string
 }
 
@@ -33,6 +38,8 @@ type Decision struct {
 	Effect Effect
 	Rule   string
 }
+
+var precedence = []Effect{Deny, Ask, Allow}
 
 type Engine struct{ rules []Rule }
 
@@ -43,10 +50,10 @@ func New(rules ...Rule) (*Engine, error) {
 			return nil, fmt.Errorf("policy: rule id %q is empty or duplicated", r.ID)
 		}
 		seen[r.ID] = true
-		if r.Effect != Deny && r.Effect != Allow {
+		if !slices.Contains(precedence, r.Effect) {
 			return nil, fmt.Errorf("policy: rule %s: unknown effect %q", r.ID, r.Effect)
 		}
-		if r.Action == "" {
+		if len(r.Actions) == 0 || slices.Contains(r.Actions, "") {
 			return nil, fmt.Errorf("policy: rule %s: no action", r.ID)
 		}
 		if _, err := path.Match(r.Pattern, ""); err != nil || r.Pattern == "" || strings.Contains(r.Pattern, "/") {
@@ -57,7 +64,7 @@ func New(rules ...Rule) (*Engine, error) {
 }
 
 func (e *Engine) Decide(req Request) Decision {
-	for _, effect := range []Effect{Deny, Allow} {
+	for _, effect := range precedence {
 		for _, r := range e.rules {
 			if r.Effect == effect && r.matches(req) {
 				return Decision{Effect: effect, Rule: r.ID}
@@ -68,7 +75,7 @@ func (e *Engine) Decide(req Request) Decision {
 }
 
 func (r Rule) matches(req Request) bool {
-	if r.Action != req.Action {
+	if !slices.Contains(r.Actions, req.Action) {
 		return false
 	}
 	for segment := range strings.SplitSeq(req.Resource, "/") {
