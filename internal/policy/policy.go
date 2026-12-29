@@ -14,6 +14,7 @@ const (
 	WriteFile Action = "fs.write"
 	Explore   Action = "exec.read"
 	Execute   Action = "exec.run"
+	Remember  Action = "memory.write"
 )
 
 type Request struct {
@@ -97,18 +98,18 @@ func find(rules []Rule, effect Effect, req Request) (string, bool) {
 	return "", false
 }
 
-func isCommand(a Action) bool { return a == Explore || a == Execute }
+func isExact(a Action) bool { return a == Explore || a == Execute || a == Remember }
 
 func (r Rule) checkPattern() error {
 	invalid := fmt.Errorf("policy: rule %s: invalid pattern %q", r.ID, r.Pattern)
 	if r.Pattern == "" {
 		return invalid
 	}
-	if r.Pattern == "*" || !slices.ContainsFunc(r.Actions, func(a Action) bool { return !isCommand(a) }) {
+	if r.Pattern == "*" || !slices.ContainsFunc(r.Actions, func(a Action) bool { return !isExact(a) }) {
 		return nil
 	}
-	if slices.ContainsFunc(r.Actions, isCommand) {
-		return fmt.Errorf("policy: rule %s: files and commands need separate rules", r.ID)
+	if slices.ContainsFunc(r.Actions, isExact) {
+		return fmt.Errorf("policy: rule %s: files need their own rules", r.ID)
 	}
 	if _, err := path.Match(r.Pattern, ""); err != nil || strings.Contains(r.Pattern, "/") {
 		return invalid
@@ -120,7 +121,7 @@ func (r Rule) matches(req Request) bool {
 	if !slices.Contains(r.Actions, req.Action) {
 		return false
 	}
-	if isCommand(req.Action) {
+	if isExact(req.Action) {
 		return r.Pattern == "*" || r.Pattern == req.Resource
 	}
 	for segment := range strings.SplitSeq(req.Resource, "/") {

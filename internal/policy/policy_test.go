@@ -74,12 +74,13 @@ func TestOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	for req, want := range map[Request]Decision{
-		{WriteFile, "docs/a.md"}:   {Allow, "docs"},
-		{WriteFile, "main.go"}:     {Ask, "ask"},
-		{WriteFile, "docs/.env"}:   {Deny, "env"},
-		{Execute, "ls /tmp"}:       {Allow, "list"},
-		{Execute, "ls /tmp; rm x"}: {Ask, "ask"},
-		{Execute, "rm docs/x"}:     {Ask, "ask"},
+		{WriteFile, "docs/a.md"}:     {Allow, "docs"},
+		{WriteFile, "main.go"}:       {Ask, "ask"},
+		{WriteFile, "docs/.env"}:     {Deny, "env"},
+		{Execute, "ls /tmp"}:         {Allow, "list"},
+		{Execute, "ls /tmp; rm x"}:   {Ask, "ask"},
+		{Execute, "rm docs/x"}:       {Ask, "ask"},
+		{Remember, "user: add docs"}: {Deny, "default"},
 	} {
 		if got := e.Decide(req); got != want {
 			t.Errorf("%v: got %v, want %v", req, got, want)

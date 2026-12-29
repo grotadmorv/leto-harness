@@ -86,7 +86,7 @@ func always(a policy.Action) string {
 	if a == policy.WriteFile {
 		return "any change to this file until leto exits"
 	}
-	return "this exact command until leto exits"
+	return "this exact request until leto exits"
 }
 
 func visible(s string) string {
