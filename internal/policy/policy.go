@@ -12,6 +12,7 @@ type Action string
 const (
 	ReadFile  Action = "fs.read"
 	WriteFile Action = "fs.write"
+	Execute   Action = "exec.run"
 )
 
 type Request struct {
