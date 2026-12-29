@@ -1,0 +1,159 @@
+namespace agent
+
+priv fn test_agent() -> Agent fails { policy.InvalidRule } {
+    let engine = policy.Engine.new([
+        policy.Rule { id: "all", effect: .Allow, actions: [.ReadFile], pattern: "*" }
+        policy.Rule { id: "secret", effect: .Deny, actions: [.ReadFile], pattern: "secret" }
+        policy.Rule { id: "ask", effect: .Ask, actions: [.WriteFile], pattern: "*" }
+    ])?
+    Agent.new("s", "m", engine, Limits { steps: 4, output_tokens: 100, fresh_tokens: 1000 })
+}
+
+priv fn call(id: str, name: str, args: str) -> message.ToolCall {
+    message.ToolCall { id: id.clone(), name: name.clone(), args: args.clone() }
+}
+
+priv fn question() -> Vec<message.Message> { [message.Message.from_text(.User, "hi")] }
+
+priv fn tools() -> Vec<(str, policy.Action)> { [("echo", .ReadFile), ("write", .WriteFile), ("once", .ReadFile)] }
+
+priv fn answered(id: str, outcome: message.Outcome, content: str) -> message.Part {
+    .Result { result: message.ToolResult { call_id: id.clone(), outcome, content: content.clone() } }
+}
+
+test "results go back to the model" {
+    let replies: Vec<Completion> = [
+        Completion.calling([call("1", "echo", "a"), call("2", "echo", "secret"), call("3", "echo", "bad"), call("4", "nope", "")])
+        Completion.answer("done")
+    ]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let turn = a.run(question())
+        let want: Vec<message.Part> = [
+            answered("1", .Ok, "got a")
+            answered("2", .Denied, "fs.read on secret (rule secret)")
+            answered("3", .Failed, "bad arguments")
+            answered("4", .Failed, "unknown tool \"nope\"")
+        ]
+        assert Model.TestLog.requests()[1].messages[2].parts == want
+        assert Toolbox.TestLog.runs().len() == 1
+        assert turn.stop == .Answered { finish: .Stop }
+        assert turn.usage.total() == 36
+        assert turn.context == 21
+        assert turn.messages.len() == 4
+    }
+}
+
+test "steps and tokens are limited" {
+    let one = Completion.calling([call("1", "echo", "a")])
+    provide { Model.Script(Vec.filled(9, one.clone())), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        assert a.run(question()).stop == .StepLimit
+        assert Model.TestLog.requests().len() == 4
+        a.limits.fresh_tokens = 20
+        assert a.run(question()).stop == .BudgetSpent
+        assert Model.TestLog.requests().len() == 6
+    }
+}
+
+test "a cut tool call never runs" {
+    let cut = Completion { finish: .Length, ..Completion.calling([call("1", "echo", "a")]) }
+    provide { Model.Script([move cut]), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        assert a.run(question()).stop == .CutCall
+        assert Toolbox.TestLog.runs().is_empty()
+    }
+}
+
+priv fn write_with(answer: Answer) -> (u64, message.Part) fails { policy.InvalidRule } {
+    let replies: Vec<Completion> = [Completion.calling([call("1", "write", "a")]), Completion.answer("done")]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Always(answer), Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let turn = a.run(question())
+        (Toolbox.TestLog.runs().len(), turn.messages[2].parts[0].clone())
+    }
+}
+
+test "the user decides on writes" {
+    assert write_with(.AllowOnce)? == (1, answered("1", .Ok, "got a"))
+    assert write_with(.AllowSession)? == (1, answered("1", .Ok, "got a"))
+    assert write_with(.Refuse)? == (0, answered("1", .Denied, "the user refused fs.write on a, do not retry"))
+}
+
+test "a session approval covers the same request only" {
+    let replies: Vec<Completion> = [
+        Completion.calling([call("1", "write", "a"), call("2", "write", "a"), call("3", "write", "b")])
+        Completion.calling([call("4", "write", "a")])
+        Completion.answer("done")
+    ]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Always(.AllowSession), Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let _ = a.run(question())
+        assert Approver.TestLog.asked() == ["a", "b"]
+        assert Toolbox.TestLog.runs().len() == 4
+    }
+}
+
+test "every call is answered when nobody can approve" {
+    let replies: Vec<Completion> = [Completion.calling([call("1", "echo", "a"), call("2", "write", "b"), call("3", "echo", "c")])]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let turn = a.run(question())
+        assert turn.stop == .NoApproval { access: policy.Request { action: .WriteFile, resource: "b" } }
+        assert turn.messages[2].parts == [
+            answered("1", .Ok, "got a")
+            answered("2", .Failed, "not run")
+            answered("3", .Failed, "not run")
+        ]
+    }
+}
+
+test "a tool limited to one call per reply refuses the second" {
+    let replies: Vec<Completion> = [
+        Completion.calling([call("1", "once", "a"), call("2", "once", "b")])
+        Completion.calling([call("3", "once", "c")])
+        Completion.answer("done")
+    ]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let turn = a.run(question())
+        assert turn.messages[2].parts[1] == answered("2", .Failed, "only one once per reply: use this result first")
+        assert turn.messages[4].parts[0] == answered("3", .Ok, "got c")
+    }
+}
+
+layer Interrupt.Always: Interrupt { fn is_requested() -> bool { true } }
+
+test "an interruption stops the turn and answers every call" {
+    let replies: Vec<Completion> = [Completion.calling([call("1", "echo", "a"), call("2", "echo", "b")]), Completion.answer("done")]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Always } {
+        let a = test_agent()?
+        let turn = a.run(question())
+        assert turn.stop == .Interrupted
+        assert turn.messages[2].parts.len() == 2
+        assert Toolbox.TestLog.runs().is_empty()
+        assert Model.TestLog.requests().len() == 1
+    }
+}
+
+test "cached tokens do not spend the budget" {
+    let first = Completion.calling([call("1", "echo", "a")])
+    first.usage = Usage { input: 5000, cached: 4900, output: 10 }
+    provide { Model.Script([move first, Completion.answer("done")]), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        assert a.run(question()).stop == .Answered { finish: .Stop }
+    }
+    assert Usage { input: 1, cached: 9 }.fresh() == 0
+}
+
+test "a summary reuses the request prefix and refuses tool calls" {
+    let replies: Vec<Completion> = [Completion.answer("done"), Completion.answer("short"), Completion.calling([call("1", "echo", "")])]
+    provide { Model.Script(move replies), Toolbox.Echo(tools()), Approver.Nobody, Observer.Recorder, Interrupt.Never } {
+        let a = test_agent()?
+        let _ = a.run(question())
+        assert a.summarize(question())?.text == .Some("short")
+        let requests = Model.TestLog.requests()
+        assert requests[0] == requests[1]
+        assert a.summarize(question())?.text.is_none()
+    }
+}

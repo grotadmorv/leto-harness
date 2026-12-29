@@ -1,0 +1,87 @@
+namespace agent
+
+pub shareable service Model.TestLog {
+    fn requests() -> Vec<Request>
+}
+
+pub layer Model.Script(move replies: Vec<Completion>): Model, Model.TestLog {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<Request>>> = std.sync.Shared.new_mutex<Vec<Request>>([])
+
+    fn stream(request: Request, emit: str -> ()) -> Completion fails { ModelError } {
+        let at = std.sync.Shared.with_mutex(seen, { mut all =>
+            all.push(request.clone())
+            all.len() - 1
+        })
+        if at >= replies.len() { fail ModelError { kind: .Unavailable, reason: "no more replies" } }
+        let text = replies[at].message.text()
+        if !text.is_empty() { emit(text) }
+        replies[at].clone()
+    }
+
+    fn requests() -> Vec<Request> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
+}
+
+pub shareable service Observer.TestLog {
+    fn events() -> Vec<Event>
+}
+
+pub layer Observer.Recorder: Observer, Observer.TestLog {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<Event>>> = std.sync.Shared.new_mutex<Vec<Event>>([])
+
+    fn notice(event: Event) { std.sync.Shared.with_mutex(seen, { mut all => all.push(event.clone()) }) }
+
+    fn events() -> Vec<Event> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
+}
+
+pub shareable service Toolbox.TestLog {
+    fn runs() -> Vec<message.ToolCall>
+}
+
+pub layer Toolbox.Echo(move actions: Vec<(str, policy.Action)>): Toolbox, Toolbox.TestLog {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<message.ToolCall>>> = std.sync.Shared.new_mutex<Vec<message.ToolCall>>([])
+
+    fn specs() -> Vec<ToolSpec> {
+        [ToolSpec { name: a.0.clone(), description: "", schema: "{}", once_per_reply: a.0 == "once" } for a in actions]
+    }
+
+    fn plan(call: message.ToolCall) -> Plan fails { ToolError } {
+        if call.args == "bad" { fail ToolError { reason: "bad arguments" } }
+        for a in actions {
+            if a.0 == call.name {
+                return Plan { access: policy.Request { action: a.1, resource: call.args.clone() }, preview: "preview ${call.args}" }
+            }
+        }
+        fail ToolError { reason: "unknown" }
+    }
+
+    fn run(call: message.ToolCall, _approved: Plan) -> Output fails { ToolError } {
+        std.sync.Shared.with_mutex(seen, { mut all => all.push(call.clone()) })
+        Output { content: "got ${call.args}" }
+    }
+
+    fn runs() -> Vec<message.ToolCall> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
+}
+
+pub shareable service Approver.TestLog {
+    fn asked() -> Vec<str>
+}
+
+pub layer Approver.Always(answer: Answer): Approver, Approver.TestLog {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn ask(approval: Approval) -> Answer fails { NoAnswer } {
+        std.sync.Shared.with_mutex(seen, { mut all => all.push(approval.plan.access.resource.clone()) })
+        answer
+    }
+
+    fn asked() -> Vec<str> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
+}
+
+pub fn Completion.answer(text: str) -> Completion {
+    Completion { message: message.Message.from_text(.Assistant, text), finish: .Stop, usage: Usage { input: 20, output: 1 } }
+}
+
+pub fn Completion.calling(calls: [message.ToolCall]) -> Completion {
+    let parts: Vec<message.Part> = [.Call { call: call.clone() } for call in calls]
+    Completion { message: message.Message { role: .Assistant, parts }, finish: .Tools, usage: Usage { input: 10, output: 5 } }
+}
