@@ -9,10 +9,10 @@ import (
 )
 
 func TestSSEData(t *testing.T) {
-	in := ": OPENROUTER PROCESSING\n\n" + // comment
+	in := ": OPENROUTER PROCESSING\n\n" +
 		"data: one\n\n" +
-		"event: x\r\ndata: two\r\ndata: three\r\n\r\n" + // CRLF, several data lines
-		"data:[DONE]" // no space, no trailing blank line
+		"event: x\r\ndata: two\r\ndata: three\r\n\r\n" +
+		"data:[DONE]"
 	var got []string
 	for data, err := range sseData(strings.NewReader(in)) {
 		if err != nil {

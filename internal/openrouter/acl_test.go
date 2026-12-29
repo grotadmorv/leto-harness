@@ -52,8 +52,8 @@ func TestToError(t *testing.T) {
 		{429, `429`, agent.ErrRateLimited},
 		{404, `404`, agent.ErrInvalid},
 		{502, `502`, agent.ErrUnavailable},
-		{200, `429`, agent.ErrRateLimited},            // mid-stream, numeric code
-		{200, `"server_error"`, agent.ErrUnavailable}, // mid-stream, string code
+		{200, `429`, agent.ErrRateLimited},
+		{200, `"server_error"`, agent.ErrUnavailable},
 		{200, ``, agent.ErrUnavailable},
 	} {
 		if got := toError(c.status, wireError{Code: json.RawMessage(c.code)}).Kind; got != c.want {

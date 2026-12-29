@@ -2,9 +2,6 @@ package openrouter
 
 import "encoding/json"
 
-// The types below mirror OpenRouter's JSON. They must never leave this package:
-// acl.go translates them to and from the domain.
-
 type wireRequest struct {
 	Model    string        `json:"model"`
 	Messages []wireMessage `json:"messages"`
@@ -39,6 +36,6 @@ type wireUsage struct {
 }
 
 type wireError struct {
-	Code    json.RawMessage `json:"code"` // a number or a string
+	Code    json.RawMessage `json:"code"`
 	Message string          `json:"message"`
 }

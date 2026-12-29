@@ -1,4 +1,3 @@
-// Package cli is the terminal client: it renders events and nothing else.
 package cli
 
 import (
@@ -12,8 +11,6 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
-// Ask sends one prompt and streams the answer to out. Everything that is not
-// the answer goes to info, so out can be piped.
 func Ask(ctx context.Context, m agent.Model, model, prompt string, out, info io.Writer) error {
 	req := agent.Request{
 		Model:    model,
@@ -40,8 +37,6 @@ func Ask(ctx context.Context, m agent.Model, model, prompt string, out, info io.
 	return nil
 }
 
-// printable drops control characters. Model output is untrusted: an escape
-// sequence could rewrite the screen or reach the clipboard.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {

@@ -1,4 +1,3 @@
-// Command leto is an agent harness. This file only wires the packages together.
 package main
 
 import (
@@ -21,7 +20,7 @@ func main() {
 	err := run(ctx)
 	switch {
 	case errors.Is(err, context.Canceled):
-		os.Exit(130) // the shell convention for Ctrl+C
+		os.Exit(130)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "leto:", err)
 		os.Exit(1)

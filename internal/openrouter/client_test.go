@@ -14,7 +14,6 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
-// stream runs one request against a fake OpenRouter.
 func stream(t *testing.T, ctx context.Context, h http.HandlerFunc, emit func(string)) (agent.Completion, error) {
 	t.Helper()
 	srv := httptest.NewServer(h)
@@ -95,7 +94,7 @@ func TestStreamCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	disconnected := make(chan struct{})
 	_, err := stream(t, ctx, func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body) // lets the server notice the disconnect
+		io.Copy(io.Discard, r.Body)
 		io.WriteString(w, `data: {"choices":[{"delta":{"content":"x"}}]}`+"\n\n")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()

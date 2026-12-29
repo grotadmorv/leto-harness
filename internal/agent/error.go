@@ -2,8 +2,6 @@ package agent
 
 import "fmt"
 
-// ModelError is a failure reported by a model provider, in terms the agent can
-// act on whatever the provider is.
 type ModelError struct {
 	Kind    ErrorKind
 	Message string

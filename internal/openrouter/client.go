@@ -1,4 +1,3 @@
-// Package openrouter adapts the OpenRouter API to agent.Model, over plain HTTP.
 package openrouter
 
 import (
@@ -14,10 +13,8 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
-// DefaultURL is OpenRouter's Chat Completions endpoint.
 const DefaultURL = "https://openrouter.ai/api/v1/chat/completions"
 
-// maxErrorBody bounds what is read from a failed response.
 const maxErrorBody = 64 << 10
 
 type Client struct {
@@ -28,7 +25,6 @@ var _ agent.Model = (*Client)(nil)
 
 func New(url, key string) *Client { return &Client{url: url, key: key} }
 
-// Stream implements agent.Model.
 func (c *Client) Stream(ctx context.Context, req agent.Request, emit func(agent.Event)) (agent.Completion, error) {
 	res, err := c.post(ctx, req)
 	if err != nil {
@@ -56,7 +52,6 @@ func (c *Client) post(ctx context.Context, req agent.Request) (*http.Response, e
 	}
 	hr.Header.Set("Authorization", "Bearer "+c.key)
 	hr.Header.Set("Content-Type", "application/json")
-	// No client timeout: an answer may stream for minutes. ctx is the limit.
 	return http.DefaultClient.Do(hr)
 }
 
@@ -81,7 +76,6 @@ func readStream(r io.Reader, emit func(agent.Event)) (agent.Completion, error) {
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			return agent.Completion{}, fmt.Errorf("openrouter: decode chunk: %w", err)
 		}
-		// The 200 status is long gone: a late failure arrives as a chunk.
 		if chunk.Error != nil {
 			return agent.Completion{}, toError(http.StatusOK, *chunk.Error)
 		}
@@ -100,7 +94,6 @@ func readStream(r io.Reader, emit func(agent.Event)) (agent.Completion, error) {
 			emit(agent.TextDelta{Text: choice.Delta.Content})
 		}
 	}
-	// The connection closed cleanly but the end marker never came.
 	return agent.Completion{}, fmt.Errorf("openrouter: stream ended early: %w", io.ErrUnexpectedEOF)
 }
 
@@ -110,7 +103,6 @@ func readError(res *http.Response) error {
 		Error *wireError `json:"error"`
 	}
 	if json.Unmarshal(raw, &body) != nil || body.Error == nil {
-		// Not OpenRouter's format: a proxy page, for example.
 		return toError(res.StatusCode, wireError{Message: res.Status})
 	}
 	return toError(res.StatusCode, *body.Error)

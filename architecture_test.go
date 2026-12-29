@@ -13,7 +13,6 @@ import (
 
 const internalPath = "github.com/grotadmorv/leto-harness/internal/"
 
-// allowedImports is the dependency rule: imports only point towards the domain.
 var allowedImports = map[string][]string{
 	"message":    {},
 	"agent":      {"message"},
@@ -43,7 +42,6 @@ func TestDependencyRule(t *testing.T) {
 	}
 }
 
-// The anti-corruption layer only holds if the provider's types stay private.
 func TestOpenRouterTypesStayPrivate(t *testing.T) {
 	for _, f := range parse(t, "openrouter") {
 		for _, decl := range f.Decls {
@@ -60,7 +58,6 @@ func TestOpenRouterTypesStayPrivate(t *testing.T) {
 	}
 }
 
-// parse returns the non-test files of an internal package.
 func parse(t *testing.T, pkg string) []*ast.File {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join("internal", pkg, "*.go"))
