@@ -1,0 +1,18 @@
+namespace files
+
+test "a path is inside its folder only" {
+    assert relative_inside("/a/b", "/a/b/c/d") == .Some("c/d")
+    assert relative_inside("/a/b", "/a/b") == .Some(".")
+    assert relative_inside("/a/b", "/a/bc").is_none()
+    assert relative_inside("/", "/etc") == .Some("etc")
+}
+
+test "a missing file is not an error" {
+    provide { std.sys.MemFs } {
+        assert read_if_present("/none")?.is_none()
+        std.sys.write_text("/a", "x")?
+        assert read_if_present("/a")? == .Some("x")
+        std.sys.Fs.write("/binary", [0xFF])?
+        assert (try read_if_present("/binary")).is_err()
+    }
+}
