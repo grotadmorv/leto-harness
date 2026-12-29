@@ -58,6 +58,7 @@ func (c *Client) post(ctx context.Context, req agent.Request) (*http.Response, e
 func readStream(r io.Reader, emit func(agent.Event)) (agent.Completion, error) {
 	var (
 		text   strings.Builder
+		calls  = toolCalls{}
 		finish string
 		usage  agent.Usage
 	)
@@ -66,11 +67,16 @@ func readStream(r io.Reader, emit func(agent.Event)) (agent.Completion, error) {
 			return agent.Completion{}, fmt.Errorf("openrouter: read stream: %w", err)
 		}
 		if data == "[DONE]" {
-			return agent.Completion{
-				Message: message.NewText(message.Assistant, text.String()),
-				Finish:  toFinish(finish),
-				Usage:   usage,
-			}, nil
+			msg := message.Message{Role: message.Assistant}
+			if text.Len() > 0 {
+				msg.Parts = append(msg.Parts, message.Text{Text: text.String()})
+			}
+			parts, err := calls.parts()
+			if err != nil {
+				return agent.Completion{}, err
+			}
+			msg.Parts = append(msg.Parts, parts...)
+			return agent.Completion{Message: msg, Finish: toFinish(finish), Usage: usage}, nil
 		}
 		var chunk wireChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -88,6 +94,9 @@ func readStream(r io.Reader, emit func(agent.Event)) (agent.Completion, error) {
 		choice := chunk.Choices[0]
 		if choice.FinishReason != "" {
 			finish = choice.FinishReason
+		}
+		for _, d := range choice.Delta.ToolCalls {
+			calls.add(d)
 		}
 		if choice.Delta.Content != "" {
 			text.WriteString(choice.Delta.Content)
