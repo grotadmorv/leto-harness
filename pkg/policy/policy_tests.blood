@@ -1,0 +1,83 @@
+namespace policy
+
+priv fn rule(id: str, effect: Effect, actions: Vec<Action>, pattern: str) -> Rule {
+    Rule { id: id.clone(), effect, actions: actions.clone(), pattern: pattern.clone() }
+}
+
+priv fn verdict(engine: Engine, action: Action, resource: str) -> (Effect, str) {
+    let decision = engine.decide(Request { action, resource: resource.clone() })
+    (decision.effect, decision.rule.clone())
+}
+
+priv fn is_refused(rules: [Rule]) -> bool {
+    (try Engine.new(rules)).is_err()
+}
+
+test "the strictest matching rule decides" {
+    let engine = Engine.new([
+        rule("read", .Allow, [.ReadFile], "*")
+        rule("write", .Ask, [.WriteFile], "*")
+        rule("docs", .Allow, [.WriteFile], "docs")
+        rule("env", .Deny, [.ReadFile, .WriteFile], ".env*")
+    ])?
+    assert verdict(engine, .ReadFile, "main.go") == (.Allow, "read")
+    assert verdict(engine, .ReadFile, "a/b/c.go") == (.Allow, "read")
+    assert verdict(engine, .ReadFile, ".env.dev") == (.Deny, "env")
+    assert verdict(engine, .ReadFile, "deploy/.env/key") == (.Deny, "env")
+    assert verdict(engine, .WriteFile, "main.go") == (.Ask, "write")
+    assert verdict(engine, .WriteFile, "docs/a.md") == (.Ask, "write")
+    assert verdict(engine, .WriteFile, ".env") == (.Deny, "env")
+    assert verdict(engine, .Execute, "ls") == (.Deny, "default")
+}
+
+test "an empty policy denies" {
+    assert verdict(Engine.new([])?, .ReadFile, "main.go") == (.Deny, "default")
+}
+
+test "broken rules are refused" {
+    let valid = rule("a", .Deny, [.ReadFile], "*")
+    assert !is_refused([valid.clone()])
+    assert is_refused([rule("", .Deny, [.ReadFile], "*")])
+    assert is_refused([valid.clone(), valid.clone()])
+    assert is_refused([rule("a", .Deny, [], "*")])
+    assert is_refused([rule("a", .Deny, [.ReadFile], "[")])
+    assert is_refused([rule("a", .Deny, [.ReadFile], "")])
+    assert is_refused([rule("a", .Deny, [.ReadFile], "a/b")])
+}
+
+test "a newer layer relaxes questions but never denials" {
+    let base = Engine.new([
+        rule("ask", .Ask, [.WriteFile, .Execute], "*")
+        rule("env", .Deny, [.WriteFile], ".env*")
+    ])?
+    let engine = base.override_with([
+        rule("docs", .Allow, [.WriteFile], "docs")
+        rule("list", .Allow, [.Execute], "ls /tmp")
+    ])?
+    assert verdict(engine, .WriteFile, "docs/a.md") == (.Allow, "docs")
+    assert verdict(engine, .WriteFile, "main.go") == (.Ask, "ask")
+    assert verdict(engine, .WriteFile, "docs/.env") == (.Deny, "env")
+    assert verdict(engine, .Execute, "ls /tmp") == (.Allow, "list")
+    assert verdict(engine, .Execute, "ls /tmp; rm x") == (.Ask, "ask")
+    assert verdict(engine, .Execute, "rm docs/x") == (.Ask, "ask")
+    assert verdict(engine, .Remember, "user: add docs") == (.Deny, "default")
+    assert (try base.override_with([rule("ask", .Allow, [.ReadFile], "*")])).is_err()
+    assert (try base.override_with([rule("mixed", .Allow, [.ReadFile, .Execute], "docs")])).is_err()
+}
+
+test "patterns match a whole path segment" {
+    assert glob_matches("*.pem", "leto.pem")
+    assert !glob_matches("*.pem", "leto.pem.txt")
+    assert glob_matches(".env*", ".env")
+    assert !glob_matches(".env*", "a.env")
+    assert glob_matches("a*b*c", "a-b-b-c")
+    assert !glob_matches("a*b*c", "a-c-b")
+    assert glob_matches("?.md", "é.md")
+    assert !glob_matches("?.md", "ab.md")
+}
+
+test "action names survive a round trip" {
+    let actions: Vec<Action> = [.ReadFile, .WriteFile, .Inspect, .Execute, .Remember, .ReadSkill, .Delegate]
+    for action in actions { assert Action.from_name(action.name()) == .Some(action) }
+    assert Action.from_name("fs.erase").is_none()
+}
