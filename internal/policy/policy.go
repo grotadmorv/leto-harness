@@ -16,6 +16,7 @@ const (
 	Execute   Action = "exec.run"
 	Remember  Action = "memory.write"
 	ReadSkill Action = "skill.read"
+	Delegate  Action = "agent.explore"
 )
 
 type Request struct {
@@ -99,7 +100,7 @@ func find(rules []Rule, effect Effect, req Request) (string, bool) {
 	return "", false
 }
 
-func isExact(a Action) bool { return a == Explore || a == Execute || a == Remember || a == ReadSkill }
+func isExact(a Action) bool { return a != ReadFile && a != WriteFile }
 
 func (r Rule) checkPattern() error {
 	invalid := fmt.Errorf("policy: rule %s: invalid pattern %q", r.ID, r.Pattern)
