@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/policy"
@@ -48,6 +50,7 @@ func newAgent(t *testing.T, replies ...Completion) (*Agent, *scriptedModel, *ech
 	p, err := policy.New(
 		policy.Rule{ID: "all", Effect: policy.Allow, Actions: []policy.Action{policy.ReadFile}, Pattern: "*"},
 		policy.Rule{ID: "secret", Effect: policy.Deny, Actions: []policy.Action{policy.ReadFile}, Pattern: "secret"},
+		policy.Rule{ID: "ask", Effect: policy.Ask, Actions: []policy.Action{policy.WriteFile}, Pattern: "*"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -111,5 +114,118 @@ func TestRunNeverExecutesTruncatedCalls(t *testing.T) {
 	a, _, e := newAgent(t, cut)
 	if _, err := a.Run(t.Context(), question, ignore); !errors.Is(err, ErrTruncated) || e.runs != 0 {
 		t.Errorf("got %v, tool ran %d times", err, e.runs)
+	}
+}
+
+type probeTool struct {
+	name     string
+	action   policy.Action
+	parallel bool
+	run      func() error
+}
+
+func (p probeTool) Spec() ToolSpec { return ToolSpec{Name: p.name, Parallel: p.parallel} }
+
+func (p probeTool) Plan(args string) (Operation, error) {
+	return Operation{
+		Access:  policy.Request{Action: p.action, Resource: args},
+		Preview: "preview " + args,
+		Run:     func(context.Context) (string, error) { return args, p.run() },
+	}, nil
+}
+
+type approverFunc func(Approval) (bool, error)
+
+func (f approverFunc) Approve(_ context.Context, r Approval) (bool, error) { return f(r) }
+
+func final() Completion {
+	return Completion{Message: message.NewText(message.Assistant, "done"), Finish: FinishStop}
+}
+
+func TestReadsRunTogether(t *testing.T) {
+	a, m, _ := newAgent(t, calls(
+		message.ToolCall{ID: "1", Name: "read", Args: "a"},
+		message.ToolCall{ID: "2", Name: "read", Args: "b"},
+	), final())
+	arrived := make(chan struct{}, 2)
+	both := make(chan struct{})
+	go func() {
+		<-arrived
+		<-arrived
+		close(both)
+	}()
+	a.Tools = []Tool{probeTool{"read", policy.ReadFile, true, func() error {
+		arrived <- struct{}{}
+		select {
+		case <-both:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("ran alone")
+		}
+	}}}
+	if _, err := a.Run(t.Context(), question, ignore); err != nil {
+		t.Fatal(err)
+	}
+	want := []message.Part{
+		message.ToolResult{CallID: "1", Outcome: message.OK, Content: "a"},
+		message.ToolResult{CallID: "2", Outcome: message.OK, Content: "b"},
+	}
+	if got := m.requests[1].Messages[2].Parts; !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestWritesRunAlone(t *testing.T) {
+	a, _, _ := newAgent(t, calls(
+		message.ToolCall{ID: "1", Name: "write", Args: "a"},
+		message.ToolCall{ID: "2", Name: "write", Args: "b"},
+		message.ToolCall{ID: "3", Name: "read", Args: "c"},
+	), final())
+	var running, overlaps atomic.Int32
+	run := func() error {
+		if running.Add(1) > 1 {
+			overlaps.Add(1)
+		}
+		time.Sleep(5 * time.Millisecond)
+		running.Add(-1)
+		return nil
+	}
+	a.Tools = []Tool{
+		probeTool{"write", policy.WriteFile, false, run},
+		probeTool{"read", policy.ReadFile, true, run},
+	}
+	a.Approver = approverFunc(func(Approval) (bool, error) { return true, nil })
+	if _, err := a.Run(t.Context(), question, ignore); err != nil {
+		t.Fatal(err)
+	}
+	if n := overlaps.Load(); n != 0 {
+		t.Errorf("%d operations overlapped a write", n)
+	}
+}
+
+func TestApproval(t *testing.T) {
+	for name, c := range map[string]struct {
+		approver Approver
+		want     message.Outcome
+		runs     int
+	}{
+		"accepted": {approverFunc(func(r Approval) (bool, error) {
+			return r.Tool == "write" && r.Access.Resource == "a" && r.Preview == "preview a", nil
+		}), message.OK, 1},
+		"refused": {approverFunc(func(Approval) (bool, error) { return false, nil }), message.Denied, 0},
+		"error":   {approverFunc(func(Approval) (bool, error) { return true, errors.New("closed") }), message.Denied, 0},
+		"nobody":  {nil, message.Denied, 0},
+	} {
+		a, m, _ := newAgent(t, calls(message.ToolCall{ID: "1", Name: "write", Args: "a"}), final())
+		runs := 0
+		a.Tools = []Tool{probeTool{"write", policy.WriteFile, false, func() error { runs++; return nil }}}
+		a.Approver = c.approver
+		if _, err := a.Run(t.Context(), question, ignore); err != nil {
+			t.Fatal(err)
+		}
+		got := m.requests[1].Messages[2].Parts[0].(message.ToolResult)
+		if got.Outcome != c.want || runs != c.runs {
+			t.Errorf("%s: got %+v after %d runs", name, got, runs)
+		}
 	}
 }
