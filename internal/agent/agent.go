@@ -23,6 +23,8 @@ type Tool interface {
 	Plan(args string) (Operation, error)
 }
 
+type Spender interface{ TakeUsage() Usage }
+
 type Operation struct {
 	Access  policy.Request
 	Preview string
@@ -100,6 +102,7 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 		for len(calls) > 0 {
 			n := a.batchSize(calls)
 			batch, err := a.runBatch(ctx, calls[:n], emit)
+			turn.Usage = turn.Usage.Add(a.delegatedUsage())
 			if err != nil {
 				for _, c := range calls {
 					results.Parts = append(results.Parts, message.ToolResult{CallID: c.ID, Outcome: message.Failed, Content: "not run"})
@@ -118,6 +121,16 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 		}
 	}
 	return turn, ErrMaxSteps
+}
+
+func (a *Agent) delegatedUsage() Usage {
+	var total Usage
+	for _, t := range a.Tools {
+		if s, ok := t.(Spender); ok {
+			total = total.Add(s.TakeUsage())
+		}
+	}
+	return total
 }
 
 func (a *Agent) tool(name string) Tool {
