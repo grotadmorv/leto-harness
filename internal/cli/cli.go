@@ -53,6 +53,14 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 	return turn, nil
 }
 
+func WatchHelper(info io.Writer) func(agent.Event) {
+	return func(e agent.Event) {
+		if e, ok := e.(agent.ToolStarted); ok {
+			fmt.Fprintf(info, "   -> %s %s\n", visible(e.Call.Name), shorten(visible(e.Call.Args)))
+		}
+	}
+}
+
 func printUsage(info io.Writer, u agent.Usage) {
 	if u.Total() > 0 {
 		fmt.Fprintf(info, "tokens: %d in (%d cached), %d out, $%.6f\n", u.Input, u.Cached, u.Output, u.Cost)

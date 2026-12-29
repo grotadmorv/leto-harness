@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/agent"
 	"github.com/grotadmorv/leto-harness/internal/cli"
 	"github.com/grotadmorv/leto-harness/internal/config"
+	"github.com/grotadmorv/leto-harness/internal/explore"
 	"github.com/grotadmorv/leto-harness/internal/memory"
 	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/openrouter"
@@ -37,7 +39,10 @@ var commandLimits = sandbox.Limits{Memory: 512 << 20, Processes: 128, Timeout: t
 
 const compactAt = 12_000
 
-var limits = agent.Limits{Steps: 8, OutputTokens: 4096, FreshTokens: 20_000}
+var (
+	limits       = agent.Limits{Steps: 8, OutputTokens: 4096, FreshTokens: 20_000}
+	helperLimits = agent.Limits{Steps: 5, OutputTokens: 600, FreshTokens: 8_000}
+)
 
 var (
 	read  = []policy.Action{policy.ReadFile}
@@ -52,6 +57,7 @@ var rules = []policy.Rule{
 	{ID: "run-command", Effect: policy.Ask, Actions: []policy.Action{policy.Execute}, Pattern: "*"},
 	{ID: "remember", Effect: policy.Ask, Actions: []policy.Action{policy.Remember}, Pattern: "*"},
 	{ID: "read-skill", Effect: policy.Allow, Actions: []policy.Action{policy.ReadSkill}, Pattern: "*"},
+	{ID: "explore-project", Effect: policy.Allow, Actions: []policy.Action{policy.Delegate}, Pattern: "*"},
 	{ID: "no-env", Effect: policy.Deny, Actions: files, Pattern: ".env*"},
 	{ID: "no-git", Effect: policy.Deny, Actions: files, Pattern: ".git"},
 	{ID: "no-ssh", Effect: policy.Deny, Actions: files, Pattern: ".ssh"},
@@ -120,13 +126,27 @@ func run() error {
 		Policy:    engine,
 		Limits:    limits,
 	}
+	helper := &agent.Agent{
+		Session:   rand.Text(),
+		Model:     a.Model,
+		ModelName: *model,
+		Tools:     []agent.Tool{tool.ReadFile{Workspace: workspace}},
+		Policy:    engine,
+		Limits:    helperLimits,
+	}
 	if box, err := openSandbox(engine, data); err != nil {
 		fmt.Fprintln(os.Stderr, "leto: bash is disabled:", err)
 	} else {
 		defer box.Close()
 		box.Warm(false)
 		a.Tools = append(a.Tools, tool.Bash{Sandbox: box})
+		helper.Tools = append(helper.Tools, tool.Bash{Sandbox: box})
 	}
+	explorer, err := explore.New(helper, cli.WatchHelper(os.Stderr))
+	if err != nil {
+		return err
+	}
+	a.Tools = append(a.Tools, explorer)
 	skills, err := loadSkills(engine, filepath.Join(configDir, "leto", "skills"))
 	if err != nil {
 		return err
