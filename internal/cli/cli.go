@@ -11,29 +11,44 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/message"
 )
 
-func Ask(ctx context.Context, m agent.Model, model, prompt string, out, info io.Writer) error {
-	req := agent.Request{
-		Model:    model,
-		Messages: []message.Message{message.NewText(message.User, prompt)},
+type Runner interface {
+	Run(ctx context.Context, history []message.Message, emit func(agent.Event)) (agent.Turn, error)
+}
+
+func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.Writer) error {
+	midLine := false
+	endLine := func() {
+		if midLine {
+			fmt.Fprintln(out)
+			midLine = false
+		}
 	}
-	started := false
-	done, err := m.Stream(ctx, req, func(e agent.Event) {
-		if d, ok := e.(agent.TextDelta); ok {
-			started = true
-			io.WriteString(out, printable(d.Text))
+	turn, err := r.Run(ctx, history, func(e agent.Event) {
+		switch e := e.(type) {
+		case agent.TextDelta:
+			midLine = true
+			io.WriteString(out, printable(e.Text))
+		case agent.ToolStarted:
+			endLine()
+			fmt.Fprintf(info, "-> %s %s\n", printable(e.Call.Name), printable(e.Call.Args))
+		case agent.ToolFinished:
+			if e.Result.Outcome == message.OK {
+				fmt.Fprintf(info, "<- ok, %d bytes\n", len(e.Result.Content))
+			} else {
+				fmt.Fprintf(info, "<- %s: %s\n", e.Result.Outcome, printable(e.Result.Content))
+			}
 		}
 	})
-	if started {
-		fmt.Fprintln(out)
+	endLine()
+	if u := turn.Usage; u.Total() > 0 {
+		fmt.Fprintf(info, "tokens: %d in (%d cached), %d out, $%.6f\n", u.Input, u.Cached, u.Output, u.Cost)
 	}
 	if err != nil {
 		return err
 	}
-	if done.Finish != agent.FinishStop {
-		fmt.Fprintf(info, "warning: the answer may be incomplete (%s)\n", done.Finish)
+	if turn.Finish != agent.FinishStop {
+		fmt.Fprintf(info, "warning: the answer may be incomplete (%s)\n", turn.Finish)
 	}
-	u := done.Usage
-	fmt.Fprintf(info, "tokens: %d in (%d cached), %d out\n", u.Input, u.Cached, u.Output)
 	return nil
 }
 
