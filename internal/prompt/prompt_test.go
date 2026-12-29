@@ -35,3 +35,19 @@ func TestInstructionsComeBeforeTheQuestion(t *testing.T) {
 		t.Error("the opening was changed")
 	}
 }
+
+func TestRestart(t *testing.T) {
+	for instructions, want := range map[string]string{
+		"":         "<summary_of_earlier_conversation>\nS\n</summary_of_earlier_conversation>\n\ntwo",
+		"use tabs": "<project_instructions>\nuse tabs\n</project_instructions>\n\n<summary_of_earlier_conversation>\nS\n</summary_of_earlier_conversation>\n\ntwo",
+	} {
+		h := append(Ask(Open(instructions), "one"), message.NewText(message.Assistant, "1"))
+		h = append(Ask(h, "two"), message.NewText(message.Assistant, "2"))
+		for range 2 {
+			h = Restart(h, "S")
+			if roles(h) != "sua" || h[1].Text() != want || h[2].Text() != "2" {
+				t.Errorf("got %s %q", roles(h), h[1].Text())
+			}
+		}
+	}
+}
