@@ -23,6 +23,10 @@ func (f fakeRunner) Run(_ context.Context, _ []message.Message, emit func(agent.
 	return f.turn, f.err
 }
 
+func (fakeRunner) Summarize(context.Context, []message.Message) (string, agent.Usage, error) {
+	return "", agent.Usage{}, nil
+}
+
 func TestAsk(t *testing.T) {
 	call := message.ToolCall{ID: "1", Name: "read_file", Args: `{"path":"a"}`}
 	var out, info strings.Builder

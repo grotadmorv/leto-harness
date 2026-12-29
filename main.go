@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,10 +15,12 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/agent"
 	"github.com/grotadmorv/leto-harness/internal/cli"
 	"github.com/grotadmorv/leto-harness/internal/config"
+	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/openrouter"
 	"github.com/grotadmorv/leto-harness/internal/policy"
 	"github.com/grotadmorv/leto-harness/internal/prompt"
 	"github.com/grotadmorv/leto-harness/internal/sandbox"
+	"github.com/grotadmorv/leto-harness/internal/session"
 	"github.com/grotadmorv/leto-harness/internal/tool"
 )
 
@@ -30,6 +31,8 @@ const (
 )
 
 var commandLimits = sandbox.Limits{Memory: 512 << 20, Processes: 128, Timeout: time.Minute}
+
+const compactAt = 12_000
 
 var limits = agent.Limits{Steps: 8, OutputTokens: 4096, FreshTokens: 20_000}
 
@@ -68,6 +71,7 @@ func run() error {
 		return err
 	}
 	model := flag.String("model", cmp.Or(os.Getenv("LETO_MODEL"), env["LETO_MODEL"], defaultModel), "OpenRouter model, as provider/name")
+	resume := flag.Bool("continue", false, "resume the last conversation of this project")
 	flag.Parse()
 
 	key := cmp.Or(os.Getenv("OPENROUTER_API_KEY"), env["OPENROUTER_API_KEY"])
@@ -86,37 +90,76 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	data, err := dataDir()
+	if err != nil {
+		return err
+	}
+	saved, history, err := openSession(data, *resume)
+	if err != nil {
+		return err
+	}
+	defer saved.Close()
 	a := &agent.Agent{
-		Session:   rand.Text(),
+		Session:   saved.ID,
 		Model:     openrouter.New(openrouter.DefaultURL, key),
 		ModelName: *model,
 		Tools:     []agent.Tool{tool.ReadFile{Workspace: workspace}, tool.WriteFile{Workspace: workspace}, tool.EditFile{Workspace: workspace}},
 		Policy:    engine,
 		Limits:    limits,
 	}
-	if box, err := openSandbox(engine); err != nil {
+	if box, err := openSandbox(engine, data); err != nil {
 		fmt.Fprintln(os.Stderr, "leto: bash is disabled:", err)
 	} else {
 		defer box.Close()
 		box.Warm(false)
 		a.Tools = append(a.Tools, tool.Bash{Sandbox: box})
 	}
-	instructions, err := projectInstructions(engine, workspace)
-	if err != nil {
-		return err
+	if len(history) == 0 {
+		instructions, err := projectInstructions(engine, workspace)
+		if err != nil {
+			return err
+		}
+		history = prompt.Open(instructions)
 	}
-	history := prompt.Open(instructions)
+	chat := &cli.Chat{Runner: a, Store: saved, History: history, CompactAt: compactAt, Out: os.Stdout, Info: os.Stderr}
 	prompter := cli.NewPrompter(os.Stdin, os.Stderr)
 	if cli.IsTerminal(os.Stdin) {
 		a.Approver = prompter
 	}
 	if question == "" {
-		return prompter.Chat(a, history, os.Stdout)
+		return prompter.Chat(chat)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	_, err = cli.Ask(ctx, a, prompt.Ask(history, question), os.Stdout, os.Stderr)
-	return err
+	return chat.Say(ctx, question)
+}
+
+func dataDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cmp.Or(os.Getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share")), "leto")
+	return dir, config.OutOfReach(".", dir)
+}
+
+func openSession(data string, resume bool) (*session.Session, []message.Message, error) {
+	workspace, err := filepath.Abs(".")
+	if err == nil {
+		workspace, err = filepath.EvalSymlinks(workspace)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(data, "sessions")
+	if !resume {
+		return session.New(dir, workspace), nil, nil
+	}
+	saved, history, err := session.Latest(dir, workspace)
+	if err == nil {
+		fmt.Fprintf(os.Stderr, "resumed: %d messages\n", len(history))
+	}
+	return saved, history, err
 }
 
 func projectInstructions(engine *policy.Engine, workspace *tool.Workspace) (string, error) {
@@ -149,14 +192,9 @@ func loadPolicy() (*policy.Engine, error) {
 	return engine.Override(project...)
 }
 
-func openSandbox(engine *policy.Engine) (*sandbox.Sandbox, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	data := cmp.Or(os.Getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
+func openSandbox(engine *policy.Engine, data string) (*sandbox.Sandbox, error) {
 	return sandbox.Open(sandbox.Config{
-		Rootfs:    filepath.Join(data, "leto", "rootfs"),
+		Rootfs:    filepath.Join(data, "rootfs"),
 		Workspace: ".",
 		Hidden:    func(name string) bool { return isSecret(engine, name) },
 		Limits:    commandLimits,

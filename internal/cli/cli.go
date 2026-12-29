@@ -15,6 +15,7 @@ const maxArgs = 100
 
 type Runner interface {
 	Run(ctx context.Context, history []message.Message, emit func(agent.Event)) (agent.Turn, error)
+	Summarize(ctx context.Context, request []message.Message) (string, agent.Usage, error)
 }
 
 func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.Writer) (agent.Turn, error) {
@@ -42,9 +43,7 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 		}
 	})
 	endLine()
-	if u := turn.Usage; u.Total() > 0 {
-		fmt.Fprintf(info, "tokens: %d in (%d cached), %d out, $%.6f\n", u.Input, u.Cached, u.Output, u.Cost)
-	}
+	printUsage(info, turn.Usage)
 	if err != nil {
 		return turn, err
 	}
@@ -52,6 +51,12 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 		fmt.Fprintf(info, "warning: the answer may be incomplete (%s)\n", turn.Finish)
 	}
 	return turn, nil
+}
+
+func printUsage(info io.Writer, u agent.Usage) {
+	if u.Total() > 0 {
+		fmt.Fprintf(info, "tokens: %d in (%d cached), %d out, $%.6f\n", u.Input, u.Cached, u.Output, u.Cost)
+	}
 }
 
 func shorten(s string) string {
