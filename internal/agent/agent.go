@@ -70,30 +70,22 @@ type Turn struct {
 	Messages []message.Message
 	Finish   Finish
 	Usage    Usage
+	Context  int
 }
 
 func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Event)) (Turn, error) {
 	turn := Turn{Messages: slices.Clone(history)}
-	specs := make([]ToolSpec, len(a.Tools))
-	for i, t := range a.Tools {
-		specs[i] = t.Spec()
-	}
 	for range a.Limits.Steps {
 		if turn.Usage.Fresh() >= a.Limits.FreshTokens {
 			return turn, ErrBudget
 		}
-		done, err := a.Model.Stream(ctx, Request{
-			Session:   a.Session,
-			Model:     a.ModelName,
-			Messages:  turn.Messages,
-			Tools:     specs,
-			MaxTokens: a.Limits.OutputTokens,
-		}, emit)
+		done, err := a.Model.Stream(ctx, a.request(turn.Messages), emit)
 		if err != nil {
 			return turn, err
 		}
 		turn.Usage = turn.Usage.Add(done.Usage)
 		turn.Finish = done.Finish
+		turn.Context = done.Usage.Total()
 
 		calls := done.Message.ToolCalls()
 		if len(calls) > 0 && (done.Finish == FinishLength || done.Finish == FinishFiltered) {

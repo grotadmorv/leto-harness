@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -291,5 +292,22 @@ func TestCachedTokensDoNotSpendTheBudget(t *testing.T) {
 	a, _, _ := newAgent(t, first, final())
 	if _, err := a.Run(t.Context(), question, ignore); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestSummarizeReusesThePrefix(t *testing.T) {
+	a, m, _ := newAgent(t, final(), final(), calls(message.ToolCall{ID: "1", Name: "echo"}))
+	if _, err := a.Run(t.Context(), question, ignore); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := a.Summarize(t.Context(), question); got != "done" || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+	summary := m.requests[1]
+	if !reflect.DeepEqual(m.requests[0], summary) {
+		t.Errorf("prefix differs:\n%+v\n%+v", m.requests[0], summary)
+	}
+	if _, _, err := a.Summarize(t.Context(), question); !errors.Is(err, ErrNoSummary) {
+		t.Errorf("tool call taken as a summary: %v", err)
 	}
 }
