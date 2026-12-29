@@ -1,0 +1,34 @@
+namespace agent
+
+@derive(Eq, Show)
+pub struct Turn {
+    pub messages: Vec<message.Message>
+    pub stop: Stop
+    pub usage: Usage = Usage {}
+    pub context: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Stop {
+    Answered { finish: Finish }
+    StepLimit
+    BudgetSpent
+    CutCall
+    NoApproval { access: policy.Request }
+    ModelFailed { error: ModelError }
+    Interrupted
+}
+
+pub fn Stop.is_limit(stop: Stop) -> bool { stop is .StepLimit | .BudgetSpent }
+
+pub fn Stop.text(stop: Stop) -> str {
+    match stop {
+        .Answered { finish } => "answered (${finish.name()})"
+        .StepLimit => "agent: step limit reached"
+        .BudgetSpent => "agent: token budget spent"
+        .CutCall => "agent: tool call cut by the output limit"
+        .NoApproval { access } => "agent: approval needed but nobody can answer: ${access.action.name()} on ${access.resource}"
+        .ModelFailed { error } => error.text()
+        .Interrupted => "interrupted"
+    }
+}

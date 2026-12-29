@@ -1,0 +1,9 @@
+Package {
+    name: "agent"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "message" }
+        Dep { name: "policy" }
+    ]
+}

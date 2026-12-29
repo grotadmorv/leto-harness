@@ -1,0 +1,41 @@
+namespace agent
+
+pub shareable service Approver {
+    fn ask(approval: Approval) -> Answer fails { NoAnswer }
+}
+
+@derive(Eq, Show)
+pub struct Approval {
+    pub tool: str
+    pub plan: Plan
+}
+
+@derive(Copy, Eq, Show)
+pub enum Answer { Refuse, AllowOnce, AllowSession }
+
+@derive(Copy, Eq, Show)
+pub struct NoAnswer {}
+
+pub layer Approver.Nobody: Approver {
+    fn ask(_approval: Approval) -> Answer fails { NoAnswer } { fail NoAnswer {} }
+}
+
+pub shareable service Observer {
+    fn notice(event: Event)
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    TextDelta { text: str }
+    ToolStarted { call: message.ToolCall }
+    ToolFinished { result: message.ToolResult }
+    HelperToolStarted { call: message.ToolCall }
+}
+
+pub shareable service Interrupt {
+    fn is_requested() -> bool
+}
+
+pub layer Interrupt.Never: Interrupt {
+    fn is_requested() -> bool { false }
+}

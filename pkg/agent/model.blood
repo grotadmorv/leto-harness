@@ -1,0 +1,54 @@
+namespace agent
+
+pub shareable service Model {
+    fn stream(request: Request, emit: str -> ()) -> Completion fails { ModelError }
+}
+
+@derive(Eq, Show)
+pub struct Request {
+    pub session: str
+    pub model: str
+    pub messages: Vec<message.Message>
+    pub tools: Vec<ToolSpec>
+    pub max_tokens: u64
+}
+
+@derive(Eq, Show)
+pub struct Completion {
+    pub message: message.Message
+    pub finish: Finish
+    pub usage: Usage
+}
+
+@derive(Copy, Eq, Show)
+pub enum Finish { Stop, Length, Filtered, Tools, Unknown }
+
+pub fn Finish.name(finish: Finish) -> str {
+    match finish {
+        .Stop => "stop"
+        .Length => "length"
+        .Filtered => "filtered"
+        .Tools => "tools"
+        .Unknown => "unknown"
+    }
+}
+
+@derive(Eq, Show)
+pub struct ModelError {
+    pub kind: ModelError.Kind
+    pub reason: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum ModelError.Kind { Unauthorized, OutOfCredit, RateLimited, Invalid, Unavailable }
+
+pub fn ModelError.text(error: ModelError) -> str {
+    let kind = match error.kind {
+        .Unauthorized => "not authorized"
+        .OutOfCredit => "out of credit"
+        .RateLimited => "rate limited"
+        .Invalid => "invalid request"
+        .Unavailable => "provider unavailable"
+    }
+    "model: $kind: ${error.reason}"
+}

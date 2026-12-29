@@ -1,0 +1,26 @@
+namespace agent
+
+@derive(Copy, Eq, Show)
+pub struct Usage {
+    pub input: u64 = 0
+    pub output: u64 = 0
+    pub cached: u64 = 0
+    pub cache_write: u64 = 0
+    pub cost: f64 = 0.0
+}
+
+pub fn Usage.total(u: Usage) -> u64 { u.input + u.output }
+
+pub fn Usage.fresh(u: Usage) -> u64 {
+    if u.cached >= u.total() { 0 } else { u.total() - u.cached }
+}
+
+pub fn Usage.plus(u: Usage, other: Usage) -> Usage {
+    Usage {
+        input: u.input + other.input
+        output: u.output + other.output
+        cached: u.cached + other.cached
+        cache_write: u.cache_write + other.cache_write
+        cost: u.cost + other.cost
+    }
+}

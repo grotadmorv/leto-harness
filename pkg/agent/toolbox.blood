@@ -1,0 +1,33 @@
+namespace agent
+
+pub shareable service Toolbox {
+    fn specs() -> Vec<ToolSpec>
+    fn plan(call: message.ToolCall) -> Plan fails { ToolError }
+    fn run(call: message.ToolCall, approved: Plan) -> Output fails { ToolError }
+}
+
+@derive(Eq, Show)
+pub struct ToolSpec {
+    pub name: str
+    pub description: str
+    pub schema: str
+    pub once_per_reply: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Plan {
+    pub access: policy.Request
+    pub preview: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Output {
+    pub content: str
+    pub usage: Usage = Usage {}
+}
+
+@derive(Eq, Show)
+pub struct ToolError {
+    pub reason: str
+    pub usage: Usage = Usage {}
+}
