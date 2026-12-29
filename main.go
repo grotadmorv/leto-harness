@@ -15,6 +15,7 @@ import (
 	"github.com/grotadmorv/leto-harness/internal/agent"
 	"github.com/grotadmorv/leto-harness/internal/cli"
 	"github.com/grotadmorv/leto-harness/internal/config"
+	"github.com/grotadmorv/leto-harness/internal/memory"
 	"github.com/grotadmorv/leto-harness/internal/message"
 	"github.com/grotadmorv/leto-harness/internal/openrouter"
 	"github.com/grotadmorv/leto-harness/internal/policy"
@@ -47,6 +48,7 @@ var rules = []policy.Rule{
 	{ID: "write-workspace", Effect: policy.Ask, Actions: write, Pattern: "*"},
 	{ID: "explore", Effect: policy.Allow, Actions: []policy.Action{policy.Explore}, Pattern: "*"},
 	{ID: "run-command", Effect: policy.Ask, Actions: []policy.Action{policy.Execute}, Pattern: "*"},
+	{ID: "remember", Effect: policy.Ask, Actions: []policy.Action{policy.Remember}, Pattern: "*"},
 	{ID: "no-env", Effect: policy.Deny, Actions: files, Pattern: ".env*"},
 	{ID: "no-git", Effect: policy.Deny, Actions: files, Pattern: ".git"},
 	{ID: "no-ssh", Effect: policy.Deny, Actions: files, Pattern: ".ssh"},
@@ -94,7 +96,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	saved, history, err := openSession(data, *resume)
+	project, err := projectPath()
+	if err != nil {
+		return err
+	}
+	saved, history, err := openSession(data, project, *resume)
 	if err != nil {
 		return err
 	}
@@ -114,17 +120,23 @@ func run() error {
 		box.Warm(false)
 		a.Tools = append(a.Tools, tool.Bash{Sandbox: box})
 	}
+	notes := memory.Open(filepath.Join(data, "memory"), project)
 	if len(history) == 0 {
 		instructions, err := projectInstructions(engine, workspace)
 		if err != nil {
 			return err
 		}
-		history = prompt.Open(instructions)
+		remembered, err := notes.Text()
+		if err != nil {
+			return err
+		}
+		history = prompt.Open(instructions, remembered)
 	}
 	chat := &cli.Chat{Runner: a, Store: saved, History: history, CompactAt: compactAt, Out: os.Stdout, Info: os.Stderr}
 	prompter := cli.NewPrompter(os.Stdin, os.Stderr)
 	if cli.IsTerminal(os.Stdin) {
 		a.Approver = prompter
+		a.Tools = append(a.Tools, tool.Memory{Store: notes})
 	}
 	if question == "" {
 		return prompter.Chat(chat)
@@ -143,19 +155,20 @@ func dataDir() (string, error) {
 	return dir, config.OutOfReach(".", dir)
 }
 
-func openSession(data string, resume bool) (*session.Session, []message.Message, error) {
-	workspace, err := filepath.Abs(".")
-	if err == nil {
-		workspace, err = filepath.EvalSymlinks(workspace)
-	}
+func projectPath() (string, error) {
+	dir, err := filepath.Abs(".")
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
+	return filepath.EvalSymlinks(dir)
+}
+
+func openSession(data, project string, resume bool) (*session.Session, []message.Message, error) {
 	dir := filepath.Join(data, "sessions")
 	if !resume {
-		return session.New(dir, workspace), nil, nil
+		return session.New(dir, project), nil, nil
 	}
-	saved, history, err := session.Latest(dir, workspace)
+	saved, history, err := session.Latest(dir, project)
 	if err == nil {
 		fmt.Fprintf(os.Stderr, "resumed: %d messages\n", len(history))
 	}

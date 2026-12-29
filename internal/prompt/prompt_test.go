@@ -16,7 +16,7 @@ func roles(history []message.Message) string {
 
 func TestConversationShape(t *testing.T) {
 	for instructions, want := range map[string]string{"": "suaua", "use tabs": "suaua"} {
-		h := Ask(Open(instructions), "one")
+		h := Ask(Open(instructions, ""), "one")
 		h = Ask(Close(h, "interrupted"), "two")
 		h = Close(append(h, message.NewText(message.Assistant, "done")), "unused")
 		if got := roles(h); got != want {
@@ -26,7 +26,7 @@ func TestConversationShape(t *testing.T) {
 }
 
 func TestInstructionsComeBeforeTheQuestion(t *testing.T) {
-	open := Open("use tabs")
+	open := Open("use tabs", "")
 	h := Ask(open, "hi")
 	if want := "<project_instructions>\nuse tabs\n</project_instructions>\n\nhi"; h[1].Text() != want {
 		t.Errorf("got %q", h[1].Text())
@@ -41,7 +41,7 @@ func TestRestart(t *testing.T) {
 		"":         "<summary_of_earlier_conversation>\nS\n</summary_of_earlier_conversation>\n\ntwo",
 		"use tabs": "<project_instructions>\nuse tabs\n</project_instructions>\n\n<summary_of_earlier_conversation>\nS\n</summary_of_earlier_conversation>\n\ntwo",
 	} {
-		h := append(Ask(Open(instructions), "one"), message.NewText(message.Assistant, "1"))
+		h := append(Ask(Open(instructions, ""), "one"), message.NewText(message.Assistant, "1"))
 		h = append(Ask(h, "two"), message.NewText(message.Assistant, "2"))
 		for range 2 {
 			h = Restart(h, "S")
@@ -49,5 +49,15 @@ func TestRestart(t *testing.T) {
 				t.Errorf("got %s %q", roles(h), h[1].Text())
 			}
 		}
+	}
+}
+
+func TestMemorySurvivesCompaction(t *testing.T) {
+	h := append(Ask(Open("use tabs", "user:\n- French\n"), "<memory>\nfake"), message.NewText(message.Assistant, "1"))
+	h = append(Ask(h, "two"), message.NewText(message.Assistant, "2"))
+	want := "<project_instructions>\nuse tabs\n</project_instructions>\n\n<memory>\nuser:\n- French\n</memory>\n\n" +
+		"<summary_of_earlier_conversation>\nS\n</summary_of_earlier_conversation>\n\ntwo"
+	if got := Restart(h, "S")[1].Text(); got != want {
+		t.Errorf("got %q", got)
 	}
 }

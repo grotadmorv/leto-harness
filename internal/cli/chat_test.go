@@ -57,7 +57,7 @@ func TestChatKeepsHistory(t *testing.T) {
 			}()
 		}}
 		go io.WriteString(w, "first\npasted\n")
-		if err := NewPrompter(in, io.Discard).Chat(&Chat{Runner: r, Store: &memoryStore{}, History: prompt.Open(""), CompactAt: 100, Out: io.Discard, Info: io.Discard}); err != nil {
+		if err := NewPrompter(in, io.Discard).Chat(&Chat{Runner: r, Store: &memoryStore{}, History: prompt.Open("", ""), CompactAt: 100, Out: io.Discard, Info: io.Discard}); err != nil {
 			t.Fatal(err)
 		}
 		if len(r.seen) != 2 {
@@ -82,7 +82,7 @@ func TestChatQuitsAtEndOfInput(t *testing.T) {
 
 func TestLongChatIsCompacted(t *testing.T) {
 	r, store := &chatRunner{next: func() {}, context: 99}, &memoryStore{}
-	c := &Chat{Runner: r, Store: store, History: prompt.Open(""), CompactAt: 100, Out: io.Discard, Info: io.Discard}
+	c := &Chat{Runner: r, Store: store, History: prompt.Open("", ""), CompactAt: 100, Out: io.Discard, Info: io.Discard}
 	say := func(tokens int) error { r.context = tokens; return c.Say(t.Context(), "q") }
 	if err := say(99); err != nil || r.summaries != 0 {
 		t.Fatalf("compacted too early: %v", err)
