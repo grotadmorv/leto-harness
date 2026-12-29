@@ -12,7 +12,7 @@ import (
 const (
 	workspaceMount = "/workspace"
 	readyLine      = "ready\n"
-	waitForCommand = `echo ready; c=$(cat); timeout -s KILL "$0" /bin/sh -c "$c"; exit $?`
+	waitForCommand = `exec 2>&1; echo ready; c=$(cat); timeout -s KILL "$0" /bin/sh -c "$c"; exit $?`
 	timeoutGrace   = 5 * time.Second
 )
 
