@@ -12,9 +12,10 @@ import (
 )
 
 var (
-	ErrMaxSteps  = errors.New("agent: step limit reached")
-	ErrBudget    = errors.New("agent: token budget spent")
-	ErrTruncated = errors.New("agent: tool call cut by the output limit")
+	ErrMaxSteps   = errors.New("agent: step limit reached")
+	ErrBudget     = errors.New("agent: token budget spent")
+	ErrTruncated  = errors.New("agent: tool call cut by the output limit")
+	ErrNoApproval = errors.New("agent: approval needed but nobody can answer")
 )
 
 type Tool interface {
@@ -95,7 +96,11 @@ func (a *Agent) Run(ctx context.Context, history []message.Message, emit func(Ev
 		results := message.Message{Role: message.Tool}
 		for len(calls) > 0 {
 			n := a.batchSize(calls)
-			for _, r := range a.runBatch(ctx, calls[:n], emit) {
+			batch, err := a.runBatch(ctx, calls[:n], emit)
+			if err != nil {
+				return turn, err
+			}
+			for _, r := range batch {
 				results.Parts = append(results.Parts, r)
 			}
 			calls = calls[n:]
@@ -128,12 +133,15 @@ func (a *Agent) batchSize(calls []message.ToolCall) int {
 	return max(n, 1)
 }
 
-func (a *Agent) runBatch(ctx context.Context, calls []message.ToolCall, emit func(Event)) []message.ToolResult {
+func (a *Agent) runBatch(ctx context.Context, calls []message.ToolCall, emit func(Event)) ([]message.ToolResult, error) {
 	results := make([]message.ToolResult, len(calls))
 	runs := make([]func(context.Context) (string, error), len(calls))
 	for i, c := range calls {
 		emit(ToolStarted{Call: c})
-		runs[i], results[i] = a.authorize(ctx, c)
+		var err error
+		if runs[i], results[i], err = a.authorize(ctx, c); err != nil {
+			return nil, err
+		}
 	}
 
 	var wg sync.WaitGroup
@@ -153,12 +161,12 @@ func (a *Agent) runBatch(ctx context.Context, calls []message.ToolCall, emit fun
 	for i, c := range calls {
 		emit(ToolFinished{Call: c, Result: results[i]})
 	}
-	return results
+	return results, nil
 }
 
-func (a *Agent) authorize(ctx context.Context, c message.ToolCall) (func(context.Context) (string, error), message.ToolResult) {
-	stop := func(o message.Outcome, format string, args ...any) (func(context.Context) (string, error), message.ToolResult) {
-		return nil, message.ToolResult{CallID: c.ID, Outcome: o, Content: fmt.Sprintf(format, args...)}
+func (a *Agent) authorize(ctx context.Context, c message.ToolCall) (func(context.Context) (string, error), message.ToolResult, error) {
+	stop := func(o message.Outcome, format string, args ...any) (func(context.Context) (string, error), message.ToolResult, error) {
+		return nil, message.ToolResult{CallID: c.ID, Outcome: o, Content: fmt.Sprintf(format, args...)}, nil
 	}
 	t := a.tool(c.Name)
 	if t == nil {
@@ -171,19 +179,19 @@ func (a *Agent) authorize(ctx context.Context, c message.ToolCall) (func(context
 	d := a.Policy.Decide(op.Access)
 	switch d.Effect {
 	case policy.Allow:
-		return op.Run, message.ToolResult{}
+		return op.Run, message.ToolResult{}, nil
 	case policy.Ask:
 		if a.Approver == nil {
-			return stop(message.Denied, "%s on %s needs an approval and nobody can answer", op.Access.Action, op.Access.Resource)
+			return nil, message.ToolResult{}, fmt.Errorf("%w: %s on %s", ErrNoApproval, op.Access.Action, op.Access.Resource)
 		}
 		ok, err := a.Approver.Approve(ctx, Approval{Tool: c.Name, Access: op.Access, Preview: op.Preview})
 		if err != nil {
-			return stop(message.Denied, "no approval: %v", err)
+			return nil, message.ToolResult{}, fmt.Errorf("%w: %w", ErrNoApproval, err)
 		}
 		if !ok {
-			return stop(message.Denied, "the user refused %s on %s", op.Access.Action, op.Access.Resource)
+			return stop(message.Denied, "the user refused %s on %s, do not retry", op.Access.Action, op.Access.Resource)
 		}
-		return op.Run, message.ToolResult{}
+		return op.Run, message.ToolResult{}, nil
 	default:
 		return stop(message.Denied, "%s on %s (rule %s)", op.Access.Action, op.Access.Resource, d.Rule)
 	}

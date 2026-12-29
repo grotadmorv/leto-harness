@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -207,25 +208,35 @@ func TestApproval(t *testing.T) {
 	for name, c := range map[string]struct {
 		approver Approver
 		want     message.Outcome
-		runs     int
+		err      error
 	}{
 		"accepted": {approverFunc(func(r Approval) (bool, error) {
 			return r.Tool == "write" && r.Access.Resource == "a" && r.Preview == "preview a", nil
-		}), message.OK, 1},
-		"refused": {approverFunc(func(Approval) (bool, error) { return false, nil }), message.Denied, 0},
-		"error":   {approverFunc(func(Approval) (bool, error) { return true, errors.New("closed") }), message.Denied, 0},
-		"nobody":  {nil, message.Denied, 0},
+		}), message.OK, nil},
+		"refused":   {approverFunc(func(Approval) (bool, error) { return false, nil }), message.Denied, nil},
+		"closed":    {approverFunc(func(Approval) (bool, error) { return true, io.EOF }), "", ErrNoApproval},
+		"cancelled": {approverFunc(func(Approval) (bool, error) { return true, context.Canceled }), "", context.Canceled},
+		"nobody":    {nil, "", ErrNoApproval},
 	} {
 		a, m, _ := newAgent(t, calls(message.ToolCall{ID: "1", Name: "write", Args: "a"}), final())
 		runs := 0
 		a.Tools = []Tool{probeTool{"write", policy.WriteFile, false, func() error { runs++; return nil }}}
 		a.Approver = c.approver
-		if _, err := a.Run(t.Context(), question, ignore); err != nil {
-			t.Fatal(err)
+		_, err := a.Run(t.Context(), question, ignore)
+		if !errors.Is(err, c.err) {
+			t.Errorf("%s: got error %v, want %v", name, err, c.err)
 		}
-		got := m.requests[1].Messages[2].Parts[0].(message.ToolResult)
-		if got.Outcome != c.want || runs != c.runs {
-			t.Errorf("%s: got %+v after %d runs", name, got, runs)
+		if ran := runs == 1; ran != (c.want == message.OK) {
+			t.Errorf("%s: tool ran %d times", name, runs)
+		}
+		if c.err != nil {
+			if len(m.requests) != 1 {
+				t.Errorf("%s: %d model calls, want 1", name, len(m.requests))
+			}
+			continue
+		}
+		if got := m.requests[1].Messages[2].Parts[0].(message.ToolResult); got.Outcome != c.want {
+			t.Errorf("%s: got %+v", name, got)
 		}
 	}
 }
