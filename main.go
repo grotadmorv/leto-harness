@@ -109,7 +109,8 @@ func run(ctx context.Context) error {
 		message.NewText(message.System, systemPrompt),
 		message.NewText(message.User, prompt),
 	}
-	return cli.Ask(ctx, a, history, os.Stdout, os.Stderr)
+	_, err = cli.Ask(ctx, a, history, os.Stdout, os.Stderr)
+	return err
 }
 
 func loadPolicy() (*policy.Engine, error) {

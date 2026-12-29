@@ -37,7 +37,7 @@ func TestAsk(t *testing.T) {
 		},
 		turn: agent.Turn{Finish: agent.FinishLength, Usage: agent.Usage{Input: 7, Output: 3, Cached: 2, Cost: 0.0000255}},
 	}
-	if err := Ask(t.Context(), r, nil, &out, &info); err != nil {
+	if _, err := Ask(t.Context(), r, nil, &out, &info); err != nil {
 		t.Fatal(err)
 	}
 	if want := "let me[2J look\n\tdone\n"; out.String() != want {
@@ -55,7 +55,7 @@ func TestAsk(t *testing.T) {
 func TestAskReturnsError(t *testing.T) {
 	want := errors.New("boom")
 	var out, info strings.Builder
-	if err := Ask(t.Context(), fakeRunner{err: want}, nil, &out, &info); !errors.Is(err, want) {
+	if _, err := Ask(t.Context(), fakeRunner{err: want}, nil, &out, &info); !errors.Is(err, want) {
 		t.Errorf("got %v, want %v", err, want)
 	}
 	if out.String() != "" || info.String() != "" {

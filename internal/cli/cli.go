@@ -17,7 +17,7 @@ type Runner interface {
 	Run(ctx context.Context, history []message.Message, emit func(agent.Event)) (agent.Turn, error)
 }
 
-func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.Writer) error {
+func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.Writer) (agent.Turn, error) {
 	midLine := false
 	endLine := func() {
 		if midLine {
@@ -46,12 +46,12 @@ func Ask(ctx context.Context, r Runner, history []message.Message, out, info io.
 		fmt.Fprintf(info, "tokens: %d in (%d cached), %d out, $%.6f\n", u.Input, u.Cached, u.Output, u.Cost)
 	}
 	if err != nil {
-		return err
+		return turn, err
 	}
 	if turn.Finish != agent.FinishStop {
 		fmt.Fprintf(info, "warning: the answer may be incomplete (%s)\n", turn.Finish)
 	}
-	return nil
+	return turn, nil
 }
 
 func shorten(s string) string {
