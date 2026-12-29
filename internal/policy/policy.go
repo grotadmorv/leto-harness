@@ -12,6 +12,7 @@ type Action string
 const (
 	ReadFile  Action = "fs.read"
 	WriteFile Action = "fs.write"
+	Explore   Action = "exec.read"
 	Execute   Action = "exec.run"
 )
 
@@ -42,10 +43,19 @@ type Decision struct {
 
 var precedence = []Effect{Deny, Ask, Allow}
 
-type Engine struct{ rules []Rule }
+type Engine struct{ layers [][]Rule }
 
 func New(rules ...Rule) (*Engine, error) {
+	return (&Engine{}).Override(rules...)
+}
+
+func (e *Engine) Override(rules ...Rule) (*Engine, error) {
 	seen := map[string]bool{}
+	for _, layer := range e.layers {
+		for _, r := range layer {
+			seen[r.ID] = true
+		}
+	}
 	for _, r := range rules {
 		if r.ID == "" || seen[r.ID] {
 			return nil, fmt.Errorf("policy: rule id %q is empty or duplicated", r.ID)
@@ -57,27 +67,61 @@ func New(rules ...Rule) (*Engine, error) {
 		if len(r.Actions) == 0 || slices.Contains(r.Actions, "") {
 			return nil, fmt.Errorf("policy: rule %s: no action", r.ID)
 		}
-		if _, err := path.Match(r.Pattern, ""); err != nil || r.Pattern == "" || strings.Contains(r.Pattern, "/") {
-			return nil, fmt.Errorf("policy: rule %s: invalid pattern %q", r.ID, r.Pattern)
+		if err := r.checkPattern(); err != nil {
+			return nil, err
 		}
 	}
-	return &Engine{rules: rules}, nil
+	return &Engine{layers: append([][]Rule{rules}, e.layers...)}, nil
 }
 
 func (e *Engine) Decide(req Request) Decision {
-	for _, effect := range precedence {
-		for _, r := range e.rules {
-			if r.Effect == effect && r.matches(req) {
-				return Decision{Effect: effect, Rule: r.ID}
+	if id, ok := find(slices.Concat(e.layers...), Deny, req); ok {
+		return Decision{Effect: Deny, Rule: id}
+	}
+	for _, layer := range e.layers {
+		for _, effect := range precedence {
+			if id, ok := find(layer, effect, req); ok {
+				return Decision{Effect: effect, Rule: id}
 			}
 		}
 	}
 	return Decision{Effect: Deny, Rule: "default"}
 }
 
+func find(rules []Rule, effect Effect, req Request) (string, bool) {
+	for _, r := range rules {
+		if r.Effect == effect && r.matches(req) {
+			return r.ID, true
+		}
+	}
+	return "", false
+}
+
+func isCommand(a Action) bool { return a == Explore || a == Execute }
+
+func (r Rule) checkPattern() error {
+	invalid := fmt.Errorf("policy: rule %s: invalid pattern %q", r.ID, r.Pattern)
+	if r.Pattern == "" {
+		return invalid
+	}
+	if r.Pattern == "*" || !slices.ContainsFunc(r.Actions, func(a Action) bool { return !isCommand(a) }) {
+		return nil
+	}
+	if slices.ContainsFunc(r.Actions, isCommand) {
+		return fmt.Errorf("policy: rule %s: files and commands need separate rules", r.ID)
+	}
+	if _, err := path.Match(r.Pattern, ""); err != nil || strings.Contains(r.Pattern, "/") {
+		return invalid
+	}
+	return nil
+}
+
 func (r Rule) matches(req Request) bool {
 	if !slices.Contains(r.Actions, req.Action) {
 		return false
+	}
+	if isCommand(req.Action) {
+		return r.Pattern == "*" || r.Pattern == req.Resource
 	}
 	for segment := range strings.SplitSeq(req.Resource, "/") {
 		if ok, _ := path.Match(r.Pattern, segment); ok {

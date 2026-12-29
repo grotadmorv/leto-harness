@@ -57,3 +57,40 @@ func TestNewRejectsBrokenRules(t *testing.T) {
 		}
 	}
 }
+
+func TestOverride(t *testing.T) {
+	base, err := New(
+		Rule{ID: "ask", Effect: Ask, Actions: []Action{WriteFile, Execute}, Pattern: "*"},
+		Rule{ID: "env", Effect: Deny, Actions: []Action{WriteFile}, Pattern: ".env*"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := base.Override(
+		Rule{ID: "docs", Effect: Allow, Actions: []Action{WriteFile}, Pattern: "docs"},
+		Rule{ID: "list", Effect: Allow, Actions: []Action{Execute}, Pattern: "ls /tmp"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for req, want := range map[Request]Decision{
+		{WriteFile, "docs/a.md"}:   {Allow, "docs"},
+		{WriteFile, "main.go"}:     {Ask, "ask"},
+		{WriteFile, "docs/.env"}:   {Deny, "env"},
+		{Execute, "ls /tmp"}:       {Allow, "list"},
+		{Execute, "ls /tmp; rm x"}: {Ask, "ask"},
+		{Execute, "rm docs/x"}:     {Ask, "ask"},
+	} {
+		if got := e.Decide(req); got != want {
+			t.Errorf("%v: got %v, want %v", req, got, want)
+		}
+	}
+	for _, r := range []Rule{
+		{ID: "ask", Effect: Allow, Actions: []Action{ReadFile}, Pattern: "*"},
+		{ID: "mixed", Effect: Allow, Actions: []Action{ReadFile, Execute}, Pattern: "docs"},
+	} {
+		if _, err := base.Override(r); err == nil {
+			t.Errorf("%+v: accepted", r)
+		}
+	}
+}
