@@ -2,6 +2,7 @@ package openrouter
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/grotadmorv/leto-harness/internal/agent"
@@ -100,5 +101,43 @@ func TestToError(t *testing.T) {
 		if got := toError(c.status, wireError{Code: json.RawMessage(c.code)}).Kind; got != c.want {
 			t.Errorf("%d %s: got %q, want %q", c.status, c.code, got, c.want)
 		}
+	}
+}
+
+func TestCacheHints(t *testing.T) {
+	for model, want := range map[string]string{
+		"mistralai/x": `{"session_id":"s","model":"mistralai/x","messages":null,"stream":true}`,
+		"anthropic/x": `{"session_id":"s","cache_control":{"type":"ephemeral"},"model":"anthropic/x","messages":null,"stream":true}`,
+	} {
+		wire, err := toWireRequest(agent.Request{Session: "s", Model: model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := json.Marshal(wire); string(got) != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+}
+
+func TestNextRequestExtendsThePreviousOne(t *testing.T) {
+	history := []message.Message{
+		message.NewText(message.System, "be brief"),
+		message.NewText(message.User, "hi"),
+		{Role: message.Assistant, Parts: []message.Part{message.ToolCall{ID: "1", Name: "read_file", Args: `{"path":"a"}`}}},
+		{Role: message.Tool, Parts: []message.Part{message.ToolResult{CallID: "1", Outcome: message.Failed, Content: "file not found"}}},
+		message.NewText(message.Assistant, "missing"),
+	}
+	previous := ""
+	for n := 1; n <= len(history); n++ {
+		wire, err := toWireRequest(agent.Request{Messages: history[:n]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(wire.Messages)
+		body := strings.TrimSuffix(string(raw), "]")
+		if !strings.HasPrefix(body, previous) {
+			t.Errorf("request %d rewrites the past:\n%s\n%s", n, previous, body)
+		}
+		previous = body
 	}
 }
