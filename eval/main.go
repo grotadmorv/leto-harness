@@ -18,8 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/grotadmorv/leto-harness/internal/config"
 )
 
 const (
@@ -117,7 +115,7 @@ func run() error {
 }
 
 func prepare(args []string) (*runner, error) {
-	env, err := config.ReadEnv(".env.dev")
+	env, err := readEnv(".env.dev")
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +136,9 @@ func prepare(args []string) (*runner, error) {
 		return nil, err
 	}
 	leto := filepath.Join(work, "leto")
-	if out, err := exec.Command("go", "build", "-o", leto, ".").CombinedOutput(); err != nil {
+	if bin := os.Getenv("LETO_BIN"); bin != "" {
+		leto = bin
+	} else if out, err := exec.Command("blood", "build", "leto.main", "-o", leto, "--release").CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("build: %w\n%s", err, out)
 	}
 	return &runner{leto: leto, work: work, key: key, rootfs: filepath.Join(data, "leto", "rootfs"), args: args}, nil
