@@ -25,10 +25,10 @@ pub fn Chat.new(a: agent.Agent, history: [message.Message], compact_at: u64) -> 
 }
 
 pub fn Chat.say(mut c: Chat, question: str) -> Outcome
-    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, Page, Store, std.sys.Stdio } {
+    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, Page, Store } {
+    Page.begin()
     let turn = c.agent.run(prompt.ask(c.history, question))
-    Page.end_line()
-    print_usage(turn.usage)
+    Page.finish(turn.usage)
     let outcome = if turn.stop.is_limit() { conclude(c, mut turn) } else { outcome_of(turn.stop) }
     c.history = prompt.close(turn.messages, closing_reason(outcome))
     if turn.usage.total() > 0 {
@@ -40,11 +40,12 @@ pub fn Chat.say(mut c: Chat, question: str) -> Outcome
     compacted
 }
 
-pub fn Chat.compact(mut c: Chat) -> Outcome needs { agent.Model, agent.Toolbox, agent.Interrupt, Store, std.sys.Stdio } {
+pub fn Chat.compact(mut c: Chat) -> Outcome needs { agent.Model, agent.Toolbox, agent.Interrupt, Store, Page } {
     if c.history.len() < 3 { return .Done }
-    info("summarizing the conversation...\n")
+    Page.note("summarizing the conversation...")
+    Page.begin()
     let summary = c.agent.summarize(prompt.ask_summary(c.history)) catch { error => return failed(error, "history kept in full: ") }
-    print_usage(summary.usage)
+    Page.finish(summary.usage)
     let .Some(short) = summary.text else { return .Failed { reason: "history kept in full: the model gave no summary" } }
     let next = prompt.restart(c.history, short)
     if (try Store.compact(next)) is .Err(error) {
@@ -55,11 +56,11 @@ pub fn Chat.compact(mut c: Chat) -> Outcome needs { agent.Model, agent.Toolbox, 
     .Done
 }
 
-pub fn Chat.talk(mut c: Chat)
-    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, Page, Store, Keyboard, CtrlC, std.sys.Stdio } {
-    info("Ctrl+C stops an answer, Ctrl+D quits, /compact summarizes the conversation.\n")
+pub fn Chat.talk(mut c: Chat, about: About)
+    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, Page, Store, Keyboard, CtrlC } {
+    Page.welcome(about)
     while true {
-        info("\n> ")
+        Page.prompt()
         let .Some(question) = read_question() else { break }
         let outcome: Outcome = match question {
             "" => .Done
@@ -68,22 +69,23 @@ pub fn Chat.talk(mut c: Chat)
         }
         match outcome {
             .Done => ()
-            .Interrupted => info("interrupted\n")
-            .Failed { reason } => info("leto: $reason\n")
+            .Interrupted => Page.note("interrupted")
+            .Failed { reason } => Page.note("leto: $reason")
         }
         CtrlC.reset()
     }
-    info("\n")
+    Page.note("")
 }
 
-priv fn conclude(c: Chat, mut turn: agent.Turn) -> Outcome needs { agent.Model, agent.Toolbox, agent.Interrupt, std.sys.Stdio } {
-    info("limit reached, asking for a conclusion...\n")
+priv fn conclude(c: Chat, mut turn: agent.Turn) -> Outcome needs { agent.Model, agent.Toolbox, agent.Interrupt, Page } {
+    Page.note("limit reached, asking for a conclusion...")
+    Page.begin()
     let request = prompt.ask_conclusion(turn.messages)
     let summary = c.agent.summarize(request) catch { error => return failed(error, "") }
-    print_usage(summary.usage)
     turn.usage = turn.usage.plus(summary.usage)
     let .Some(said) = summary.text else { return .Failed { reason: "the model gave no conclusion" } }
-    answer("${text.without_controls(said)}\n")
+    Page.say(said)
+    Page.finish(summary.usage)
     request.push(message.Message.from_text(.Assistant, said))
     turn.messages = request
     .Done
@@ -93,10 +95,10 @@ priv fn failed(error: agent.ModelError, context: str) -> Outcome needs { agent.I
     if agent.Interrupt.is_requested() { .Interrupted } else { .Failed { reason: "$context${error.text()}" } }
 }
 
-priv fn outcome_of(stop: agent.Stop) -> Outcome needs { std.sys.Stdio } {
+priv fn outcome_of(stop: agent.Stop) -> Outcome needs { Page } {
     match stop {
         .Answered { finish } => {
-            if !(finish is .Stop) { info("warning: the answer may be incomplete (${finish.name()})\n") }
+            if !(finish is .Stop) { Page.note("warning: the answer may be incomplete (${finish.name()})") }
             .Done
         }
         .Interrupted => .Interrupted

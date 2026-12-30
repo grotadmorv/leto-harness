@@ -1,9 +1,9 @@
 namespace chat
 
-pub layer Approver: agent.Approver needs { Keyboard, std.sys.Stdio } {
+pub layer Approver: agent.Approver needs { Keyboard, Page } {
     fn ask(approval: agent.Approval) -> agent.Answer fails { agent.NoAnswer } {
         Keyboard.drop_typed_ahead()
-        info(question(approval))
+        Page.ask(approval)
         let .Typed { text: line } = Keyboard.next(.None) else { fail agent.NoAnswer {} }
         match line.trim().lower() {
             "y" | "yes" => .AllowOnce
@@ -11,14 +11,4 @@ pub layer Approver: agent.Approver needs { Keyboard, std.sys.Stdio } {
             _ => .Refuse
         }
     }
-}
-
-priv fn question(approval: agent.Approval) -> str {
-    let access = approval.plan.access
-    let target = "${text.reveal(approval.tool)} wants ${access.action.name()} on ${text.reveal(access.resource)}"
-    "\n$target\n${text.reveal(approval.plan.preview)}Allow? [y] once, [a] ${always(access.action)}, [N] no: "
-}
-
-priv fn always(action: policy.Action) -> str {
-    if action is .WriteFile { "any change to this file until leto exits" } else { "this exact request until leto exits" }
 }

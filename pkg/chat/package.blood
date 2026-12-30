@@ -2,9 +2,10 @@ Package {
     name: "chat"
     version: "0.1.0"
     caps: []
-    test_caps: [.Process, .Stdio]
+    test_caps: [.Clock, .Process, .Stdio, .Tty]
     deps: [
         Dep { name: "agent" }
+        Dep { name: "look" }
         Dep { name: "message" }
         Dep { name: "policy" }
         Dep { name: "prompt" }

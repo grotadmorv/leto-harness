@@ -49,7 +49,7 @@ priv layer Interrupt.Now: agent.Interrupt {
     fn is_requested() -> bool { true }
 }
 
-bundle Room = { NoTools, agent.Approver.Nobody, Store.Counter, std.sys.Stdio.Capture, Screen }
+bundle Room = { NoTools, agent.Approver.Nobody, Store.Counter, std.sys.Stdio.Capture, Plain }
 
 priv fn start(compact_at: u64, steps: u64) -> Chat fails { policy.InvalidRule } {
     let engine = policy.Engine.new([])?
@@ -73,7 +73,7 @@ test "a conversation keeps its history" {
     let lines: Vec<Line> = [typed("first\n"), typed("pasted\n"), .Late, typed("\n"), .Late, typed("second\n"), .Late]
     provide { agent.Model.Script(move replies), Keyboard.Script(move lines), agent.Interrupt.Never, CtrlC.Never, Room } {
         let c = start(1000, 2)?
-        c.talk()
+        c.talk(About { project: "p", model: "m", sandboxed: true })
         let sent = agent.Model.TestLog.requests()
         assert sent.len() == 2
         assert [m.text() for m in sent[1].messages[1..sent[1].messages.len()]] == ["first\npasted", "ok", "second"].to_vec()
@@ -124,7 +124,7 @@ test "a limit still gives an answer" {
 
 test "events are printed without terminal codes" {
     let call = message.ToolCall { id: "1", name: "read_file", args: r#"{"path":"a"}"# }
-    provide { std.sys.Stdio.Capture, Screen } {
+    provide { std.sys.Stdio.Capture, Plain } {
         for event in [
             agent.Event.TextDelta { text: "let me\u{1b}[2J look" }
             agent.Event.ToolStarted { call: call.clone() }
@@ -133,9 +133,8 @@ test "events are printed without terminal codes" {
             agent.Event.ToolFinished { result: message.ToolResult { call_id: "1", outcome: .Denied, content: "no" } }
             agent.Event.TextDelta { text: "\tdone" }
         ] { agent.Observer.notice(event) }
-        Page.end_line()
-        Page.end_line()
-        print_usage(agent.Usage { input: 7, output: 3, cached: 2, cost: 0.000025 })
+        Page.finish(agent.Usage {})
+        Page.finish(agent.Usage { input: 7, output: 3, cached: 2, cost: 0.000025 })
         assert std.sys.Stdio.Capture.stdout_text()? == "let me[2J look\n\tdone\n"
         assert std.sys.Stdio.Capture.stderr_text()? == "-> read_file {\"path\":\"a\"}\n<- ok, 3 bytes\n   -> read_file {\"path\":\"a\"}\n<- denied: no\ntokens: 7 in (2 cached), 3 out, $$0.000025\n"
     }
@@ -154,12 +153,12 @@ test "only a clear yes approves" {
         ("Always\n", agent.Answer.AllowSession), ("n\n", agent.Answer.Refuse), ("\n", agent.Answer.Refuse), ("yep\n", agent.Answer.Refuse)
     ] {
         let lines: Vec<Line> = [typed(pair.0)]
-        provide { Keyboard.Script(move lines), std.sys.Stdio.Capture, Approver } {
+        provide { Keyboard.Script(move lines), std.sys.Stdio.Capture, Plain, Approver } {
             assert agent.Approver.ask(approval())? == pair.1
         }
     }
     let gone: Vec<Line> = [.Interrupted]
-    provide { Keyboard.Script(move gone), std.sys.Stdio.Capture, Approver } {
+    provide { Keyboard.Script(move gone), std.sys.Stdio.Capture, Plain, Approver } {
         assert (try agent.Approver.ask(approval())).is_err()
         assert std.sys.Stdio.Capture.stderr_text()? == "\nwrite_file wants fs.write on a<U+202E>b\n+ x<U+001B>[2K\nAllow? [y] once, [a] any change to this file until leto exits, [N] no: "
     }
@@ -181,5 +180,39 @@ test "Ctrl+C holds until the next question" {
         assert agent.Interrupt.is_requested() && agent.Interrupt.is_requested()
         CtrlC.reset()
         assert !agent.Interrupt.is_requested()
+    }
+}
+
+priv layer Tty.Narrow: std.sys.Tty {
+    fn winsize(_fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { std.sys.Winsize { rows: 24, cols: 40, x_pixels: 0, y_pixels: 0 } }
+
+    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { fail std.sys.IoError { kind: .Denied, path: "" } }
+
+    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } {}
+}
+
+test "the rich page draws answers, tools and refusals" {
+    let call = message.ToolCall { id: "1", name: "bash", args: "{\"command\":\"ls\\n\\u001b[2J\"}" }
+    provide { std.sys.Stdio.Capture, Tty.Narrow, std.sys.Clock.Live, Rich } {
+        Page.begin()
+        agent.Observer.notice(.TextDelta { text: "it is **do" })
+        agent.Observer.notice(.TextDelta { text: "ne**\u{1b}[2J" })
+        agent.Observer.notice(.ToolStarted { call })
+        agent.Observer.notice(.ToolFinished { result: message.ToolResult { call_id: "1", outcome: .Denied, content: "no\u{1b}" } })
+        Page.finish(agent.Usage { input: 1500, output: 100, cost: 0.0003 })
+        assert std.sys.Stdio.Capture.stdout_text()? == "it is \u{1b}[1mdone\u{1b}[22m[2J\n\n"
+        let shown = std.sys.Stdio.Capture.stderr_text()?
+        assert shown.contains("\u{1b}[1mbash\u{1b}[0m  ls <U+001B>[2J\n")
+        assert shown.contains("✗ denied: no<U+001B>")
+        assert shown.contains("1.6k tokens · $$0.0003")
+        assert !shown.contains("\u{1b}[2J")
+    }
+}
+
+test "the rich page shows the whole request before asking" {
+    provide { std.sys.Stdio.Capture, Tty.Narrow, std.sys.Clock.Live, Rich } {
+        Page.ask(approval())
+        let shown = std.sys.Stdio.Capture.stderr_text()?
+        assert shown.contains("+ x<U+001B>[2K") && shown.contains("write_file wants fs.write on a<U+202E>b")
     }
 }

@@ -1,0 +1,140 @@
+namespace chat
+
+priv const MAX_WIDTH: u64 = 100
+priv const STDOUT: i32 = 1
+
+priv struct Sketch {
+    markdown: look.Markdown
+    is_waiting: bool = false
+    after_tool: bool = false
+    begun: u64 = 0
+}
+
+pub layer Rich: agent.Observer, Page needs { std.sys.Stdio, std.sys.Tty, std.sys.Clock } {
+    let sketch: std.sync.Shared<std.sync.Mutex<Sketch>> = new_sketch()
+
+    fn notice(event: agent.Event) { std.sync.Shared.with_mutex(sketch, { mut s => s.show(event) }) }
+
+    fn welcome(about: About) {
+        let sandbox = if about.sandboxed { look.paint(.Good, "sandbox ✓") } else { look.paint(.Bad, "no sandbox") }
+        let faint = look.paint(.Faint, "${text.reveal(about.project)} · ${text.reveal(about.model)} ·")
+        info("\n ${look.paint(.Strong, "leto")}  $faint $sandbox\n ${look.paint(.Faint, HELP)}\n")
+    }
+
+    fn prompt() { info("\n${look.paint(.Accent, "›")} ") }
+
+    fn begin() {
+        std.sync.Shared.with_mutex(sketch, { mut s =>
+            s.markdown = look.Markdown.new(width())
+            s.begun = std.sys.Clock.now()
+            s.after_tool = false
+            info("\n")
+            s.wait()
+        })
+    }
+
+    fn say(said: str) { std.sync.Shared.with_mutex(sketch, { mut s => s.write(said) }) }
+
+    fn finish(usage: agent.Usage) {
+        std.sync.Shared.with_mutex(sketch, { mut s =>
+            s.close_text()
+            if usage.total() > 0 { info("${look.paint(.Faint, bill(usage, std.sys.Clock.now() - s.begun))}\n") }
+        })
+    }
+
+    fn note(line: str) {
+        std.sync.Shared.with_mutex(sketch, { mut s => s.stop_waiting() })
+        info("${look.paint(.Faint, line)}\n")
+    }
+
+    fn ask(approval: agent.Approval) {
+        std.sync.Shared.with_mutex(sketch, { mut s => s.stop_waiting() })
+        let choices = "${look.paint(.Strong, "[y]")} once  ${look.paint(.Strong, "[a]")} ${always(approval.plan.access.action)}  ${look.paint(.Strong, "[N]")} no"
+        info("${look.diff(text.reveal(approval.plan.preview))}  ${look.paint(.Accent, wish(approval))}\n  $choices ${look.paint(.Accent, "›")} ")
+    }
+}
+
+priv fn new_sketch() -> std.sync.Shared<std.sync.Mutex<Sketch>> {
+    std.sync.Shared.new_mutex<Sketch>(Sketch { markdown: look.Markdown.new(MAX_WIDTH) })
+}
+
+priv fn width() -> u64 needs { std.sys.Tty } {
+    let fd = std.os.from_raw(STDOUT)
+    let size = (try std.sys.Tty.winsize(fd)).ok()
+    let _ = std.os.into_raw(move fd)
+    if size is .Some(found) && found.cols > 0 { std.num.min(found.cols.to_u64(), MAX_WIDTH) } else { MAX_WIDTH }
+}
+
+pub fn Sketch.show(mut s: Sketch, event: agent.Event) needs { std.sys.Stdio } {
+    match event {
+        .TextDelta { text: delta } => s.write(delta)
+        .ToolStarted { call } => {
+            s.close_text()
+            info("${look.paint(.Accent, "●")} ${headline(call)}\n")
+            s.after_tool = true
+        }
+        .HelperToolStarted { call } => {
+            s.stop_waiting()
+            info("  ${look.paint(.Faint, "○")} ${headline(call)}\n")
+            s.wait()
+        }
+        .ToolFinished { result } => {
+            s.stop_waiting()
+            if !(result.outcome is .Ok) { info("  ${look.paint(.Bad, "✗ ${result.outcome.name()}: ${text.reveal(result.content).trim()}")}\n") }
+            s.wait()
+        }
+    }
+}
+
+pub fn Sketch.write(mut s: Sketch, delta: str) needs { std.sys.Stdio } { s.print(s.markdown.feed(text.without_controls(delta))) }
+
+pub fn Sketch.print(mut s: Sketch, drawn: str) needs { std.sys.Stdio } {
+    if drawn.trim().is_empty() { return }
+    s.stop_waiting()
+    if s.after_tool { answer("\n") }
+    s.after_tool = false
+    answer("${without_blank_start(drawn).trim_end()}\n\n")
+    s.wait()
+}
+
+priv fn without_blank_start(drawn: str) -> str {
+    let rest = drawn.clone()
+    while rest.starts_with("\n") { rest = rest[1..rest.len()].clone() }
+    rest
+}
+
+pub fn Sketch.close_text(mut s: Sketch) needs { std.sys.Stdio } {
+    s.print(s.markdown.finish())
+    s.stop_waiting()
+}
+
+pub fn Sketch.wait(mut s: Sketch) needs { std.sys.Stdio } {
+    s.is_waiting = true
+    info(look.paint(.Faint, "thinking…"))
+}
+
+pub fn Sketch.stop_waiting(mut s: Sketch) needs { std.sys.Stdio } {
+    if s.is_waiting { info(look.CLEAR_LINE) }
+    s.is_waiting = false
+}
+
+@derive(std.Json)
+priv struct Target {
+    path: Option<str> = .None
+    command: Option<str> = .None
+    task: Option<str> = .None
+    name: Option<str> = .None
+}
+
+priv fn headline(call: message.ToolCall) -> str {
+    let target = (try std.json.decode<Target>(call.args)).ok() ?? Target {}
+    let subject = target.path.clone() ?? target.command.clone() ?? target.task.clone() ?? target.name.clone() ?? call.args.clone()
+    "${look.paint(.Strong, text.reveal(call.name))}  ${text.shorten(text.reveal(subject).replace("\n", " "), MAX_ARGS, "…")}"
+}
+
+priv fn bill(usage: agent.Usage, elapsed_ns: u64) -> str {
+    let seconds = std.text.fmt_f64_fixed(elapsed_ns.to_f64() / 1_000_000_000.0, 1)
+    let total = usage.total()
+    let tokens = if total < 1000 { "$total" } else { "${std.text.fmt_f64_fixed(total.to_f64() / 1000.0, 1)}k" }
+    "$seconds s · $tokens tokens · $$${std.text.fmt_f64_fixed(usage.cost, 4)}"
+}
