@@ -1,5 +1,4 @@
 /leto
-/leto-harness
 
 # Real secrets. Only the empty .env template is committed.
 .env.*
