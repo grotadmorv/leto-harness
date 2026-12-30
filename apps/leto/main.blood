@@ -2,7 +2,7 @@ namespace leto
 
 priv const COMMAND_LIMITS: sandbox.Limits = sandbox.Limits { memory: 536_870_912, processes: 128, timeout_ms: 60_000 }
 priv const LIMITS: agent.Limits = agent.Limits { steps: 8, output_tokens: 4096, fresh_tokens: 20_000 }
-priv const HELPER_LIMITS: agent.Limits = agent.Limits { steps: 5, output_tokens: 600, fresh_tokens: 8_000 }
+priv const HELPER_LIMITS: agent.Limits = agent.Limits { steps: 5, output_tokens: 4_096, fresh_tokens: 8_000 }
 priv const COMPACT_AT: u64 = 12_000
 priv const INTERRUPTED: u8 = 130
 
