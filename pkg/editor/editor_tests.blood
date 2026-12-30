@@ -1,0 +1,72 @@
+namespace editor
+
+priv fn keys(input: str) -> Vec<Key> {
+    let pending = std.bytes.Bytes.new()
+    pending.push_bytes(std.bytes.of_str(input))
+    let found: Vec<Key> = []
+    while take_key(mut pending) is .Some(key) { found.push(key.clone()) }
+    found
+}
+
+priv fn typing(e: Editor, input: str) -> (str, u64) {
+    let copy = Editor { text: e.text.clone(), cursor: e.cursor, commands: e.commands.clone(), past: e.past.clone(), at: e.at, draft: e.draft.clone() }
+    for key in keys(input) { let _ = copy.press(key) }
+    (copy.text.clone(), copy.cursor)
+}
+
+test "keys are read from terminal bytes" {
+    assert keys("é\u{1b}[A\u{1b}OB\r") == [Key.Text { text: "é" }, .Up, .Down, .Enter].to_vec()
+    assert keys("\u{1b}[1;5D\u{1b}[99;9u\u{1b}\r") == [Key.WordLeft, .Other, .NewLine].to_vec()
+    assert keys("\u{1b}[200~a\r\nb\u{1b}[31mc\u{1b}[201~d") == [Key.Text { text: "a\nb[31mc" }, .Text { text: "d" }].to_vec()
+}
+
+test "an unfinished key waits for the rest" {
+    let pending = std.bytes.Bytes.new()
+    pending.push_bytes([0x61, 0xC3])
+    assert take_key(mut pending) == .Some(.Text { text: "a" })
+    assert take_key(mut pending).is_none()
+    pending.push_bytes([0xA9])
+    assert take_key(mut pending) == .Some(.Text { text: "é" })
+    for start in ["\u{1b}", "\u{1b}[", "\u{1b}[1;", "\u{1b}[200~never ended"] { assert keys(start).is_empty() }
+}
+
+test "text is edited around the cursor" {
+    let e = Editor.new([], [])
+    assert typing(e, "héé\u{7f}\u{1b}[D!") == ("h!é", 2)
+    assert typing(e, "one two\u{17}three\u{1}>") == (">one three", 1)
+    assert typing(e, "one two\u{1b}b\u{b}") == ("one ", 4)
+    assert typing(e, "ab\ncd\u{1b}[Ax\u{1b}[By") == ("abx\ncdy", 7)
+    assert typing(e, "gone\u{3}") == ("", 0)
+}
+
+test "arrows walk through past questions and keep the draft" {
+    let e = Editor.new(["first", "second"], [])
+    assert typing(e, "draft\u{1b}[A").0 == "second"
+    assert typing(e, "draft\u{1b}[A\u{1b}[A\u{1b}[A").0 == "first"
+    assert typing(e, "draft\u{1b}[A\u{1b}[A\u{1b}[B\u{1b}[B\u{1b}[B").0 == "draft"
+}
+
+test "tab completes a command only when one fits" {
+    let e = Editor.new([], ["/compact", "/cost"])
+    assert typing(e, "/com\t").0 == "/compact"
+    assert typing(e, "/co\t").0 == "/co"
+    assert typing(e, "com\t").0 == "com"
+}
+
+test "only an empty line quits" {
+    let e = Editor.new([], [])
+    assert e.press(.Close) == .Quit && e.press(.Cancel) == .Quit
+    let _ = e.press(.Text { text: "x" })
+    assert e.press(.Close) == .Editing && e.press(.Cancel) == .Editing && e.press(.Cancel) == .Quit
+    assert e.press(.Enter) == .Submitted
+}
+
+test "long lines wrap and the cursor follows" {
+    let e = Editor.new([], [])
+    let _ = e.press(.Text { text: "abcdef\n漢x" })
+    let f = e.frame(6, 2)
+    assert f.text == "abc\r\n  def\r\n  漢x"
+    assert f.cursor == Place { row: 2, column: 5 } && f.end == f.cursor
+    let _ = e.press(.Up)
+    assert e.frame(6, 2).cursor == Place { row: 0, column: 4 }
+}
