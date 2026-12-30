@@ -1,11 +1,11 @@
 namespace sandbox
 
-pub shareable service Shell {
+pub service Shell {
     fn warm()
     fn exec(command: str, writable: bool, is_cancelled: || -> bool) -> Result fails { Broken }
 }
 
-pub shareable service Secrecy {
+pub service Secrecy {
     fn is_hidden(path: str) -> bool
 }
 

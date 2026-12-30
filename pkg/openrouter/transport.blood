@@ -1,6 +1,6 @@
 namespace openrouter
 
-pub shareable service Transport {
+pub service Transport {
     fn post(url: str, key: str, body: str, receive: [u8] -> bool) -> Option<u64> fails { TransportError }
 }
 

@@ -1,6 +1,6 @@
 namespace agent
 
-pub shareable service Model {
+pub service Model {
     fn stream(request: Request, emit: str -> ()) -> Completion fails { ModelError }
 }
 

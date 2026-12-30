@@ -1,6 +1,6 @@
 namespace agent
 
-pub shareable service Toolbox {
+pub service Toolbox {
     fn specs() -> Vec<ToolSpec>
     fn plan(call: message.ToolCall) -> Plan fails { ToolError }
     fn run(call: message.ToolCall, approved: Plan) -> Output fails { ToolError }

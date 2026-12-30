@@ -1,6 +1,6 @@
 namespace agent
 
-pub shareable service Model.TestLog {
+pub service Model.TestLog {
     fn requests() -> Vec<Request>
 }
 
@@ -21,7 +21,7 @@ pub layer Model.Script(move replies: Vec<Completion>): Model, Model.TestLog {
     fn requests() -> Vec<Request> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
 }
 
-pub shareable service Observer.TestLog {
+pub service Observer.TestLog {
     fn events() -> Vec<Event>
 }
 
@@ -33,7 +33,7 @@ pub layer Observer.Recorder: Observer, Observer.TestLog {
     fn events() -> Vec<Event> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
 }
 
-pub shareable service Toolbox.TestLog {
+pub service Toolbox.TestLog {
     fn runs() -> Vec<message.ToolCall>
 }
 
@@ -62,7 +62,7 @@ pub layer Toolbox.Echo(move actions: Vec<(str, policy.Action)>): Toolbox, Toolbo
     fn runs() -> Vec<message.ToolCall> { std.sync.Shared.with_mutex(seen, { all => all.clone() }) }
 }
 
-pub shareable service Approver.TestLog {
+pub service Approver.TestLog {
     fn asked() -> Vec<str>
 }
 

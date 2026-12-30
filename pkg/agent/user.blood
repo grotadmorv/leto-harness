@@ -1,6 +1,6 @@
 namespace agent
 
-pub shareable service Approver {
+pub service Approver {
     fn ask(approval: Approval) -> Answer fails { NoAnswer }
 }
 
@@ -20,7 +20,7 @@ pub layer Approver.Nobody: Approver {
     fn ask(_approval: Approval) -> Answer fails { NoAnswer } { fail NoAnswer {} }
 }
 
-pub shareable service Observer {
+pub service Observer {
     fn notice(event: Event)
 }
 
@@ -32,7 +32,7 @@ pub enum Event {
     HelperToolStarted { call: message.ToolCall }
 }
 
-pub shareable service Interrupt {
+pub service Interrupt {
     fn is_requested() -> bool
 }
 
