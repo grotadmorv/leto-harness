@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BLOOD_ARCHIVE: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+      BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD_ARCHIVE"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -maxdepth 2 -name blood -type f)" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test --skip-tag runc,http
+      - run: blood build leto.main -o leto --release
+      - name: Test the HTTP transport
+        run: |
+          python3 pkg/curl/testdata/server.py &
+          curl -s --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null -d '{}' http://127.0.0.1:18080/missing
+          blood test --tag http
+      - name: Test the real sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          timeout 20 sh -c 'until [ -S "$XDG_RUNTIME_DIR/bus" ]; do sleep 0.5; done'
+          scripts/rootfs.sh
+          blood test --tag runc
