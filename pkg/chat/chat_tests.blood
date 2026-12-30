@@ -1,0 +1,185 @@
+namespace chat
+
+priv service Saved {
+    fn turns() -> u64
+    fn compactions() -> u64
+}
+
+priv fn no_counts() -> std.sync.Shared<std.sync.Mutex<(u64, u64)>> { std.sync.Shared.new_mutex<(u64, u64)>((0, 0)) }
+
+priv layer Store.Counter: Store, Saved {
+    let counts: std.sync.Shared<std.sync.Mutex<(u64, u64)>> = no_counts()
+
+    fn append(_history: Vec<message.Message>) fails { NotSaved } { std.sync.Shared.with_mutex(counts, { mut c => c.0 += 1 }) }
+
+    fn compact(_history: Vec<message.Message>) fails { NotSaved } { std.sync.Shared.with_mutex(counts, { mut c => c.1 += 1 }) }
+
+    fn turns() -> u64 { std.sync.Shared.with_mutex(counts, { c => c.0 }) }
+
+    fn compactions() -> u64 { std.sync.Shared.with_mutex(counts, { c => c.1 }) }
+}
+
+priv layer Keyboard.Script(move lines: Vec<Line>): Keyboard {
+    let next_line: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn next(_wait_ms: Option<u64>) -> Line {
+        let at = std.sync.Shared.with_mutex(next_line, { mut n =>
+            n += 1
+            n - 1
+        })
+        if at < lines.len() { lines[at].clone() } else { .Closed }
+    }
+
+    fn drop_typed_ahead() {}
+}
+
+priv layer CtrlC.Never: CtrlC {
+    fn reset() {}
+}
+
+priv layer NoTools: agent.Toolbox {
+    fn specs() -> Vec<agent.ToolSpec> { [] }
+
+    fn plan(_call: message.ToolCall) -> agent.Plan fails { agent.ToolError } { fail agent.ToolError { reason: "no tools" } }
+
+    fn run(_call: message.ToolCall, _approved: agent.Plan) -> agent.Output fails { agent.ToolError } { fail agent.ToolError { reason: "no tools" } }
+}
+
+priv layer Interrupt.Now: agent.Interrupt {
+    fn is_requested() -> bool { true }
+}
+
+bundle Room = { NoTools, agent.Approver.Nobody, Store.Counter, std.sys.Stdio.Capture, Screen }
+
+priv fn start(compact_at: u64, steps: u64) -> Chat fails { policy.InvalidRule } {
+    let engine = policy.Engine.new([])?
+    Chat {
+        agent: agent.Agent.new("s", "m", engine, agent.Limits { steps, output_tokens: 50, fresh_tokens: 100_000 })
+        history: prompt.open(prompt.Context {})
+        compact_at
+    }
+}
+
+priv fn costing(said: str, tokens: u64) -> agent.Completion {
+    let reply = agent.Completion.answer(said)
+    reply.usage = agent.Usage { input: tokens }
+    reply
+}
+
+priv fn typed(line: str) -> Line { .Typed { text: line.clone() } }
+
+test "a conversation keeps its history" {
+    let replies: Vec<agent.Completion> = [agent.Completion.answer("ok"), agent.Completion.answer("fine")]
+    let lines: Vec<Line> = [typed("first\n"), typed("pasted\n"), .Late, typed("\n"), .Late, typed("second\n"), .Late]
+    provide { agent.Model.Script(move replies), Keyboard.Script(move lines), agent.Interrupt.Never, CtrlC.Never, Room } {
+        let c = start(1000, 2)?
+        c.talk()
+        let sent = agent.Model.TestLog.requests()
+        assert sent.len() == 2
+        assert [m.text() for m in sent[1].messages[1..sent[1].messages.len()]] == ["first\npasted", "ok", "second"].to_vec()
+        assert Saved.turns() == 2
+    }
+}
+
+test "a failed question is closed and nothing is saved" {
+    let replies: Vec<agent.Completion> = []
+    provide { agent.Model.Script(move replies), agent.Interrupt.Never, Room } {
+        let c = start(1000, 2)?
+        assert c.say("q") is .Failed { .. }
+        assert c.history[c.history.len() - 1].text() == "[stopped: error]"
+        assert Saved.turns() == 0
+    }
+    let none: Vec<agent.Completion> = []
+    provide { agent.Model.Script(move none), Interrupt.Now, Room } {
+        let c = start(1000, 2)?
+        assert c.say("q") is .Interrupted
+        assert c.history[c.history.len() - 1].text() == "[stopped: interrupted by the user]"
+    }
+}
+
+test "a long conversation is compacted" {
+    let replies: Vec<agent.Completion> = [costing("a", 99), costing("b", 100), costing("short", 1), costing("c", 100)]
+    provide { agent.Model.Script(move replies), agent.Interrupt.Never, Room } {
+        let c = start(100, 2)?
+        assert c.say("q") is .Done
+        assert Saved.compactions() == 0
+        assert c.say("q") is .Done
+        assert Saved.compactions() == 1 && c.history.len() == 3 && c.history[1].text().contains("short")
+        assert c.say("q") is .Failed { .. }
+        assert Saved.compactions() == 1 && c.history.len() == 5
+        assert c.postponed == 50
+    }
+}
+
+test "a limit still gives an answer" {
+    let call = message.ToolCall { id: "1", name: "x", args: "{}" }
+    let replies: Vec<agent.Completion> = [agent.Completion.calling([call]), agent.Completion.answer("found half")]
+    provide { agent.Model.Script(move replies), agent.Interrupt.Never, Room } {
+        let c = start(1000, 1)?
+        assert c.say("q") is .Done
+        assert c.history[c.history.len() - 1].text() == "found half"
+        assert std.sys.Stdio.Capture.stdout_text()? == "found half\n"
+    }
+}
+
+test "events are printed without terminal codes" {
+    let call = message.ToolCall { id: "1", name: "read_file", args: r#"{"path":"a"}"# }
+    provide { std.sys.Stdio.Capture, Screen } {
+        for event in [
+            agent.Event.TextDelta { text: "let me\u{1b}[2J look" }
+            agent.Event.ToolStarted { call: call.clone() }
+            agent.Event.ToolFinished { result: message.ToolResult { call_id: "1", outcome: .Ok, content: "abc" } }
+            agent.Event.HelperToolStarted { call }
+            agent.Event.ToolFinished { result: message.ToolResult { call_id: "1", outcome: .Denied, content: "no" } }
+            agent.Event.TextDelta { text: "\tdone" }
+        ] { agent.Observer.notice(event) }
+        Page.end_line()
+        Page.end_line()
+        print_usage(agent.Usage { input: 7, output: 3, cached: 2, cost: 0.000025 })
+        assert std.sys.Stdio.Capture.stdout_text()? == "let me[2J look\n\tdone\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "-> read_file {\"path\":\"a\"}\n<- ok, 3 bytes\n   -> read_file {\"path\":\"a\"}\n<- denied: no\ntokens: 7 in (2 cached), 3 out, $$0.000025\n"
+    }
+}
+
+priv fn approval() -> agent.Approval {
+    agent.Approval {
+        tool: "write_file"
+        plan: agent.Plan { access: policy.Request { action: .WriteFile, resource: "a\u{202e}b" }, preview: "+ x\u{1b}[2K\n" }
+    }
+}
+
+test "only a clear yes approves" {
+    for pair in [
+        ("y\n", agent.Answer.AllowOnce), ("YES\n", agent.Answer.AllowOnce), ("a\n", agent.Answer.AllowSession)
+        ("Always\n", agent.Answer.AllowSession), ("n\n", agent.Answer.Refuse), ("\n", agent.Answer.Refuse), ("yep\n", agent.Answer.Refuse)
+    ] {
+        let lines: Vec<Line> = [typed(pair.0)]
+        provide { Keyboard.Script(move lines), std.sys.Stdio.Capture, Approver } {
+            assert agent.Approver.ask(approval())? == pair.1
+        }
+    }
+    let gone: Vec<Line> = [.Interrupted]
+    provide { Keyboard.Script(move gone), std.sys.Stdio.Capture, Approver } {
+        assert (try agent.Approver.ask(approval())).is_err()
+        assert std.sys.Stdio.Capture.stderr_text()? == "\nwrite_file wants fs.write on a<U+202E>b\n+ x<U+001B>[2K\nAllow? [y] once, [a] any change to this file until leto exits, [N] no: "
+    }
+}
+
+test "a full line is needed" {
+    let pending = std.bytes.Bytes.new()
+    pending.push_bytes(std.bytes.of_str("one\ntw"))
+    assert take_line(mut pending) == .Some("one\n")
+    assert take_line(mut pending).is_none()
+    pending.push_bytes(std.bytes.of_str("o\n"))
+    assert take_line(mut pending) == .Some("two\n")
+}
+
+test "Ctrl+C holds until the next question" {
+    provide { std.sys.Signals.Test, CtrlC.Watch } {
+        assert !agent.Interrupt.is_requested()
+        std.sys.Signals.Test.inject(.Int)
+        assert agent.Interrupt.is_requested() && agent.Interrupt.is_requested()
+        CtrlC.reset()
+        assert !agent.Interrupt.is_requested()
+    }
+}

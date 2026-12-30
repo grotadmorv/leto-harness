@@ -1,0 +1,29 @@
+namespace chat
+
+pub service CtrlC {
+    fn reset()
+}
+
+pub layer CtrlC.Watch: agent.Interrupt, CtrlC needs { std.sys.Signals } fails { std.sys.IoError } {
+    let watcher: std.sys.SignalWatcher = start_watching()?
+    defer stop_watching(move watcher)
+    let seen: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic<bool>(false)
+
+    fn is_requested() -> bool {
+        if is_pressed(watcher) { std.sync.Shared.with(seen, { flag => flag.store(true, .SeqCst) }) }
+        std.sync.Shared.with(seen, { flag => flag.load(.SeqCst) })
+    }
+
+    fn reset() {
+        let _ = is_pressed(watcher)
+        std.sync.Shared.with(seen, { flag => flag.store(false, .SeqCst) })
+    }
+}
+
+priv fn is_pressed(watcher: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    (std.sys.Signals.try_recv(watcher) ?? .None).is_some()
+}
+
+priv fn stop_watching(move watcher: std.sys.SignalWatcher) needs { std.sys.Signals } { std.sys.Signals.close(move watcher) ?? () }
+
+priv fn start_watching() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { std.sys.IoError } { std.sys.Signals.open([.Int])? }

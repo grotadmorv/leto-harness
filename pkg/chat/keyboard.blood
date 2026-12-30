@@ -1,0 +1,48 @@
+namespace chat
+
+priv const POLL_MS: u64 = 50
+priv const STDIN: i32 = 0
+
+@derive(Eq, Show)
+pub enum Line { Typed { text: str }, Closed, Interrupted, Late }
+
+pub service Keyboard {
+    fn next(wait_ms: Option<u64>) -> Line
+    fn drop_typed_ahead()
+}
+
+pub layer Keyboard.Stdin: Keyboard needs { std.sys.Stdio, std.sys.Tty, std.os.Libc, agent.Interrupt } {
+    let pending: std.sync.Shared<std.sync.Mutex<std.bytes.Bytes>> = std.sync.Shared.new_mutex<std.bytes.Bytes>(std.bytes.Bytes.new())
+
+    fn next(wait_ms: Option<u64>) -> Line {
+        let waited: u64 = 0
+        while true {
+            if agent.Interrupt.is_requested() { return .Interrupted }
+            if std.sync.Shared.with_mutex(pending, { mut bytes => take_line(mut bytes) }) is .Some(line) { return .Typed { text: line.clone() } }
+            if wait_ms is .Some(limit) && waited >= limit { return .Late }
+            let slice = if wait_ms is .Some(limit) { std.num.min(limit - waited, POLL_MS) } else { POLL_MS }
+            let ready = std.os.term_poll(STDIN, std.os.POLLIN, slice.to_i32())
+            waited += slice
+            if ready == 0 { continue }
+            let got = std.sync.Shared.with_mutex(pending, { mut bytes => std.sys.Stdio.read_in(mut bytes) ?? 0 })
+            if got == 0 { return .Closed }
+        }
+        .Closed
+    }
+
+    fn drop_typed_ahead() {
+        if !std.sys.Stdio.is_tty(STDIN) { return }
+        std.sync.Shared.with_mutex(pending, { mut bytes => bytes.clear() })
+        let fd = std.os.from_raw(STDIN)
+        if (try std.sys.Tty.raw_mode(fd)) is .Ok(mode) { std.sys.Tty.restore(fd, mode) ?? () }
+        let _ = std.os.into_raw(move fd)
+    }
+}
+
+priv fn take_line(mut pending: std.bytes.Bytes) -> Option<str> {
+    let bytes = pending.view_of().to_vec()
+    let .Some(end) = bytes.find_index({ b => b == '\n' }) else { return .None }
+    pending.clear()
+    pending.push_bytes(bytes[end + 1..bytes.len()])
+    .Some(std.text.from_utf8_lossy(bytes[0..end + 1]))
+}

@@ -1,0 +1,50 @@
+namespace chat
+
+priv const MAX_ARGS: u64 = 100
+
+pub service Page {
+    fn end_line()
+}
+
+pub layer Screen: agent.Observer, Page needs { std.sys.Stdio } {
+    let mid_line: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic<bool>(false)
+
+    fn notice(event: agent.Event) {
+        match event {
+            .TextDelta { text: delta } => {
+                std.sync.Shared.with(mid_line, { flag => flag.store(true, .SeqCst) })
+                answer(text.without_controls(delta))
+            }
+            .ToolStarted { call } => {
+                close_line(mid_line)
+                info("-> ${describe(call)}\n")
+            }
+            .HelperToolStarted { call } => info("   -> ${describe(call)}\n")
+            .ToolFinished { result } => info("<- ${describe_result(result)}\n")
+        }
+    }
+
+    fn end_line() { close_line(mid_line) }
+}
+
+priv fn close_line(mid_line: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Stdio } {
+    if std.sync.Shared.with(mid_line, { flag => flag.swap(false, .SeqCst) }) { answer("\n") }
+}
+
+priv fn answer(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(s)) ?? () }
+
+pub fn info(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes(std.bytes.of_str(s)) ?? () }
+
+priv fn describe(call: message.ToolCall) -> str {
+    "${text.reveal(call.name)} ${text.shorten(text.reveal(call.args), MAX_ARGS, "...")}"
+}
+
+priv fn describe_result(result: message.ToolResult) -> str {
+    if result.outcome is .Ok { return "ok, ${result.content.len()} bytes" }
+    "${result.outcome.name()}: ${text.reveal(result.content)}"
+}
+
+priv fn print_usage(usage: agent.Usage) needs { std.sys.Stdio } {
+    if usage.total() == 0 { return }
+    info("tokens: ${usage.input} in (${usage.cached} cached), ${usage.output} out, $$${std.text.fmt_f64_fixed(usage.cost, 6)}\n")
+}

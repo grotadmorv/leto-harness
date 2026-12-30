@@ -1,0 +1,13 @@
+Package {
+    name: "chat"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Process, .Stdio]
+    deps: [
+        Dep { name: "agent" }
+        Dep { name: "message" }
+        Dep { name: "policy" }
+        Dep { name: "prompt" }
+        Dep { name: "text" }
+    ]
+}
