@@ -38,3 +38,15 @@ pub fn read_env(path: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys
     }
     env
 }
+
+pub fn setting(env: Map<str, str>, name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.sys.Env.var(name) ?? env.get_cloned(name) ?? ""
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+pub fn data_dir() -> Option<str> needs { std.sys.Env } {
+    let shared = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !shared.is_empty() { return .Some(std.path.join(shared, "leto")) }
+    let .Some(home) = std.sys.home_dir() else { return .None }
+    .Some("$home/.local/share/leto")
+}
