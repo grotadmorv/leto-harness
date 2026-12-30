@@ -1,0 +1,139 @@
+namespace editor
+
+@derive(Copy, Eq, Show)
+pub enum Step { Editing, Submitted, Quit }
+
+pub struct Editor {
+    pub text: str = ""
+    pub cursor: u64 = 0
+    priv commands: Vec<str>
+    priv past: Vec<str>
+    priv at: u64
+    priv draft: str = ""
+}
+
+pub fn Editor.new(past: [str], commands: [str]) -> Editor {
+    Editor { commands: commands.to_vec(), past: past.to_vec(), at: past.len() }
+}
+
+pub fn Editor.press(mut e: Editor, key: Key) -> Step {
+    match key {
+        .Text { text: typed } => e.insert(typed)
+        .NewLine => e.insert("\n")
+        .Enter => {
+            e.cursor = e.text.len()
+            return .Submitted
+        }
+        .Cancel => {
+            if e.text.is_empty() { return .Quit }
+            e.replace("")
+        }
+        .Close => {
+            if e.text.is_empty() { return .Quit }
+            e.erase(e.cursor, e.after())
+        }
+        .Tab => e.complete()
+        .Left => e.cursor = e.before()
+        .Right => e.cursor = e.after()
+        .WordLeft => e.cursor = e.word_start()
+        .WordRight => e.cursor = e.word_end()
+        .Home => e.cursor = line_start(e.text, e.cursor)
+        .End => e.cursor = line_end(e.text, e.cursor)
+        .Up => e.go_up()
+        .Down => e.go_down()
+        .Backspace => e.erase(e.before(), e.cursor)
+        .Delete => e.erase(e.cursor, e.after())
+        .DropWord => e.erase(e.word_start(), e.cursor)
+        .DropBefore => e.erase(line_start(e.text, e.cursor), e.cursor)
+        .DropAfter => e.erase(e.cursor, line_end(e.text, e.cursor))
+        .Other => ()
+    }
+    .Editing
+}
+
+pub fn Editor.insert(mut e: Editor, typed: str) {
+    e.text = "${e.text[0..e.cursor]}$typed${e.text[e.cursor..e.text.len()]}"
+    e.cursor += typed.len()
+}
+
+pub fn Editor.erase(mut e: Editor, from: u64, to: u64) {
+    e.text = "${e.text[0..from]}${e.text[to..e.text.len()]}"
+    e.cursor = from
+}
+
+pub fn Editor.replace(mut e: Editor, line: str) {
+    e.text = line.clone()
+    e.cursor = line.len()
+}
+
+pub fn Editor.complete(mut e: Editor) {
+    if !e.text.starts_with("/") { return }
+    let fitting: Vec<str> = [c.clone() for c in e.commands if c.starts_with(e.text)]
+    if fitting.len() == 1 { e.replace(fitting[0]) }
+}
+
+pub fn Editor.go_up(mut e: Editor) {
+    let start = line_start(e.text, e.cursor)
+    if start > 0 {
+        e.cursor = same_column(e.text, start, e.cursor, line_start(e.text, start - 1))
+        return
+    }
+    if e.at == 0 { return }
+    if e.at == e.past.len() { e.draft = e.text.clone() }
+    e.at -= 1
+    e.replace(e.past[e.at].clone())
+}
+
+pub fn Editor.go_down(mut e: Editor) {
+    let end = line_end(e.text, e.cursor)
+    if end < e.text.len() {
+        e.cursor = same_column(e.text, line_start(e.text, e.cursor), e.cursor, end + 1)
+        return
+    }
+    if e.at == e.past.len() { return }
+    e.at += 1
+    e.replace(if e.at == e.past.len() { e.draft.clone() } else { e.past[e.at].clone() })
+}
+
+pub fn Editor.before(e: Editor) -> u64 { if e.cursor == 0 { 0 } else { std.text.prev_grapheme(e.text, e.cursor) } }
+
+pub fn Editor.after(e: Editor) -> u64 { if e.cursor >= e.text.len() { e.text.len() } else { std.text.next_grapheme(e.text, e.cursor) } }
+
+pub fn Editor.word_start(e: Editor) -> u64 {
+    let at = e.cursor
+    while at > 0 && is_space(e.text.byte(at - 1)) { at -= 1 }
+    while at > 0 && !is_space(e.text.byte(at - 1)) { at -= 1 }
+    at
+}
+
+pub fn Editor.word_end(e: Editor) -> u64 {
+    let at = e.cursor
+    while at < e.text.len() && is_space(e.text.byte(at)) { at += 1 }
+    while at < e.text.len() && !is_space(e.text.byte(at)) { at += 1 }
+    at
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
+
+priv fn line_start(s: str, cursor: u64) -> u64 {
+    let at = cursor
+    while at > 0 && s.byte(at - 1) != '\n' { at -= 1 }
+    at
+}
+
+priv fn line_end(s: str, cursor: u64) -> u64 {
+    let at = cursor
+    while at < s.len() && s.byte(at) != '\n' { at += 1 }
+    at
+}
+
+priv fn same_column(s: str, start: u64, cursor: u64, other_start: u64) -> u64 {
+    let left = std.text.grapheme_count(s[start..cursor])
+    let end = line_end(s, other_start)
+    let at = other_start
+    while left > 0 && at < end {
+        at = std.text.next_grapheme(s, at)
+        left -= 1
+    }
+    at
+}

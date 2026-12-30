@@ -1,0 +1,141 @@
+namespace editor
+
+priv const ESCAPE: u8 = 0x1B
+priv const LONGEST_SEQUENCE: u64 = 32
+priv const PASTE_END: str = "\u{1b}[201~"
+
+@derive(Eq, Show)
+pub enum Key {
+    Text { text: str }
+    Enter
+    NewLine
+    Tab
+    Left
+    Right
+    WordLeft
+    WordRight
+    Home
+    End
+    Up
+    Down
+    Backspace
+    Delete
+    DropWord
+    DropBefore
+    DropAfter
+    Cancel
+    Close
+    Other
+}
+
+priv struct Read {
+    key: Key
+    used: u64
+}
+
+pub fn take_key(mut pending: std.bytes.Bytes) -> Option<Key> {
+    let bytes = pending.view_of().to_vec()
+    if bytes.is_empty() { return .None }
+    let read = read_key(bytes)
+    if read.used == 0 { return .None }
+    pending.clear()
+    pending.push_bytes(bytes[read.used..bytes.len()])
+    .Some(read.key)
+}
+
+priv fn read_key(bytes: [u8]) -> Read {
+    if bytes[0] == ESCAPE { return read_escape(bytes) }
+    if is_control(bytes[0]) { return Read { key: control(bytes[0]), used: 1 } }
+    let end = bytes.find_index({ b => is_control(b) }) ?? bytes.len()
+    let used = whole_characters(bytes[0..end])
+    Read { key: .Text { text: clean(bytes[0..used]) }, used }
+}
+
+priv fn is_control(b: u8) -> bool { b < 0x20 || b == 0x7F }
+
+priv fn clean(bytes: [u8]) -> str {
+    text.without_controls(std.text.from_utf8_lossy(bytes).replace("\r\n", "\n").replace("\r", "\n"))
+}
+
+priv fn whole_characters(bytes: [u8]) -> u64 {
+    let n = bytes.len()
+    for back in 1..std.num.min(n, 3) + 1 {
+        let b = bytes[n - back]
+        if b < 0x80 { return n }
+        if b >= 0xC0 {
+            let size: u64 = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 }
+            return if size > back { n - back } else { n }
+        }
+    }
+    n
+}
+
+priv fn control(b: u8) -> Key {
+    match b {
+        0x01 => .Home
+        0x02 => .Left
+        0x03 => .Cancel
+        0x04 => .Close
+        0x05 => .End
+        0x06 => .Right
+        0x08 | 0x7F => .Backspace
+        0x09 => .Tab
+        0x0A => .NewLine
+        0x0B => .DropAfter
+        0x0D => .Enter
+        0x0E => .Down
+        0x10 => .Up
+        0x15 => .DropBefore
+        0x17 => .DropWord
+        _ => .Other
+    }
+}
+
+priv fn read_escape(bytes: [u8]) -> Read {
+    if bytes.len() < 2 { return Read { key: .Other, used: 0 } }
+    match bytes[1] {
+        '[' => read_sequence(bytes)
+        'O' => if bytes.len() < 3 { Read { key: .Other, used: 0 } } else { Read { key: sequence(std.text.from_utf8_lossy(bytes[2..3])), used: 3 } }
+        'b' => Read { key: .WordLeft, used: 2 }
+        'f' => Read { key: .WordRight, used: 2 }
+        0x0D => Read { key: .NewLine, used: 2 }
+        0x7F => Read { key: .DropWord, used: 2 }
+        ESCAPE => Read { key: .Other, used: 1 }
+        _ => Read { key: .Other, used: 2 }
+    }
+}
+
+priv fn read_sequence(bytes: [u8]) -> Read {
+    let .Some(end) = bytes[2..bytes.len()].find_index({ b => b >= 0x40 && b <= 0x7E }) else {
+        return Read { key: .Other, used: if bytes.len() > LONGEST_SEQUENCE { bytes.len() } else { 0 } }
+    }
+    let used = end + 3
+    let name = std.text.from_utf8_lossy(bytes[2..used])
+    if name == "200~" { return read_paste(bytes, used) }
+    Read { key: sequence(name), used }
+}
+
+priv fn read_paste(bytes: [u8], start: u64) -> Read {
+    let mark = std.bytes.of_str(PASTE_END)
+    let at = start
+    while at + mark.len() <= bytes.len() {
+        if bytes[at..at + mark.len()] == mark { return Read { key: .Text { text: clean(bytes[start..at]) }, used: at + mark.len() } }
+        at += 1
+    }
+    Read { key: .Other, used: 0 }
+}
+
+priv fn sequence(name: str) -> Key {
+    match name {
+        "A" => .Up
+        "B" => .Down
+        "C" => .Right
+        "D" => .Left
+        "H" | "1~" | "7~" => .Home
+        "F" | "4~" | "8~" => .End
+        "3~" => .Delete
+        "1;5C" | "1;3C" => .WordRight
+        "1;5D" | "1;3D" => .WordLeft
+        _ => .Other
+    }
+}

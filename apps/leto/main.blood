@@ -49,14 +49,19 @@ priv fn start(options: Options) -> chat.Outcome needs { Machine } fails { Failur
     let setup = find_sandbox(places.data_dir)
     try {
         provide { PolicySecrecy(engine.clone()), Disk(held), chat.CtrlC.Watch } {
+            let about = chat.About {
+                project: std.path.file_name(project) ?? project.clone()
+                model: choices.model.clone()
+                sandboxed: setup.is_some()
+            }
             if setup is .Some(found) {
                 kit.tools.push(.Bash)
                 provide { sandbox.Shell.Runc(found.clone()) } {
                     sandbox.Shell.warm()
-                    converse(mut c, choices, kit)?
+                    converse(mut c, choices, kit, about)?
                 }
             } else {
-                provide { sandbox.Shell.Missing } { converse(mut c, choices, kit)? }
+                provide { sandbox.Shell.Missing } { converse(mut c, choices, kit, about)? }
             }
         }
     } catch {
@@ -78,29 +83,48 @@ priv fn find_sandbox(data_dir: str) -> Option<sandbox.Setup> needs { std.sys.Env
     }
 }
 
-priv fn converse(mut c: chat.Chat, choices: Choices, kit: tool.Kit) -> chat.Outcome
+priv fn converse(mut c: chat.Chat, choices: Choices, kit: tool.Kit, about: chat.About) -> chat.Outcome
     needs { Machine, sandbox.Shell, agent.Interrupt, chat.CtrlC, chat.Store } fails { Failure } {
+    if is_rich() {
+        provide { chat.Rich } { equip(mut c, choices, kit, about)? }
+    } else {
+        provide { chat.Plain } { equip(mut c, choices, kit, about)? }
+    }
+}
+
+priv fn is_rich() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    let is_basic = !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() || std.sys.Env.var("TERM") == .Some("dumb")
+    std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2) && !is_basic
+}
+
+priv fn equip(mut c: chat.Chat, choices: Choices, kit: tool.Kit, about: chat.About) -> chat.Outcome
+    needs { Machine, sandbox.Shell, agent.Interrupt, agent.Observer, chat.CtrlC, chat.Store, chat.Page } fails { Failure } {
     let helper = helper_for(c.agent, choices.helper_model)?
     provide {
         curl.Curl
         openrouter.Client(openrouter.DEFAULT_URL.clone(), choices.key.clone())
-        chat.Screen
         chat.Keyboard.Stdin
         tool.Local(kit.clone())
         explore.WithExplore(move helper)
     } {
         if std.sys.Stdio.is_tty(0) {
-            provide { chat.Approver } { answer(mut c, choices.question) }
+            provide { chat.Approver } {
+                if is_rich() {
+                    provide { chat.Questions.Editor } { answer(mut c, choices.question, about) }
+                } else {
+                    provide { chat.Questions.Lines } { answer(mut c, choices.question, about) }
+                }
+            }
         } else {
-            provide { agent.Approver.Nobody } { answer(mut c, choices.question) }
+            provide { agent.Approver.Nobody, chat.Questions.Lines } { answer(mut c, choices.question, about) }
         }
     }
 }
 
-priv fn answer(mut c: chat.Chat, question: str) -> chat.Outcome
-    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, chat.Page, chat.Store, chat.Keyboard, chat.CtrlC, std.sys.Stdio } {
+priv fn answer(mut c: chat.Chat, question: str, about: chat.About) -> chat.Outcome
+    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, chat.Page, chat.Store, chat.Questions, chat.CtrlC } {
     if !question.is_empty() { return c.say(question) }
-    c.talk()
+    c.talk(about)
     .Done
 }
 

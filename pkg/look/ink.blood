@@ -1,0 +1,26 @@
+namespace look
+
+@derive(Copy)
+pub enum Ink { Accent, Faint, Strong, Good, Bad }
+
+pub const CLEAR_LINE: str = "\r\u{1b}[K"
+
+pub fn paint(ink: Ink, s: str) -> str {
+    let code = match ink {
+        .Accent => "36"
+        .Faint => "2"
+        .Strong => "1"
+        .Good => "32"
+        .Bad => "31"
+    }
+    "\u{1b}[${code}m$s\u{1b}[0m"
+}
+
+pub fn diff(preview: str) -> str {
+    let out = ""
+    for line in preview.lines() {
+        let shown = if line.starts_with("+ ") { paint(.Good, line) } else if line.starts_with("- ") { paint(.Bad, line) } else { line.clone() }
+        out.push("    $shown\n")
+    }
+    out
+}

@@ -1,0 +1,44 @@
+namespace editor
+
+priv const TAB: str = "    "
+
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub row: u64 = 0
+    pub column: u64 = 0
+}
+
+pub struct Frame {
+    pub text: str
+    pub cursor: Place
+    pub end: Place
+}
+
+pub fn Editor.frame(e: Editor, width: u64, indent: u64) -> Frame {
+    let out = ""
+    let margin = "\r\n${std.text.repeat(" ", indent)}"
+    let place = Place { column: indent }
+    let cursor = place
+    let at: u64 = 0
+    while at < e.text.len() {
+        let next = std.text.next_grapheme(e.text, at)
+        let piece = if e.text.byte(at) == '\t' { TAB.clone() } else { e.text[at..next].clone() }
+        let is_break = piece == "\n"
+        let size = if is_break { 0 } else { std.text.str_width(piece) }
+        if !is_break && place.column + size >= width && place.column > indent {
+            out.push(margin)
+            place = Place { row: place.row + 1, column: indent }
+        }
+        if at == e.cursor { cursor = place }
+        if is_break {
+            out.push(margin)
+            place = Place { row: place.row + 1, column: indent }
+        } else {
+            out.push(piece)
+            place.column += size
+        }
+        at = next
+    }
+    if e.cursor >= e.text.len() { cursor = place }
+    Frame { text: out, cursor, end: place }
+}

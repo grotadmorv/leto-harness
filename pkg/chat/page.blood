@@ -1,0 +1,38 @@
+namespace chat
+
+pub struct About {
+    pub project: str
+    pub model: str
+    pub sandboxed: bool
+}
+
+pub service Page {
+    fn welcome(about: About)
+    fn prompt()
+    fn begin()
+    fn say(answer: str)
+    fn finish(usage: agent.Usage)
+    fn note(line: str)
+    fn ask(approval: agent.Approval)
+}
+
+priv const HELP: str = "Ctrl+C stops an answer, Ctrl+D quits, /help lists the commands."
+
+priv fn answer(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(s)) ?? () }
+
+pub fn info(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes(std.bytes.of_str(s)) ?? () }
+
+priv fn spending(usage: agent.Usage) -> str {
+    let total = usage.total()
+    let tokens = if total < 1000 { "$total" } else { "${std.text.fmt_f64_fixed(total.to_f64() / 1000.0, 1)}k" }
+    "$tokens tokens · $$${std.text.fmt_f64_fixed(usage.cost, 4)}"
+}
+
+priv fn wish(approval: agent.Approval) -> str {
+    let access = approval.plan.access
+    "${text.reveal(approval.tool)} wants ${access.action.name()} on ${text.reveal(access.resource)}"
+}
+
+priv fn always(action: policy.Action) -> str {
+    if action is .WriteFile { "any change to this file until leto exits" } else { "this exact request until leto exits" }
+}

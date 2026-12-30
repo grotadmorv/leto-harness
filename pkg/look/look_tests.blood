@@ -1,0 +1,20 @@
+namespace look
+
+test "markdown is drawn block by block" {
+    let m = Markdown.new(60)
+    assert m.feed("The port is **90") == ""
+    assert m.feed("90**.\n\n") == "The port is \u{1b}[1m9090\u{1b}[22m.\n"
+    let _ = m.feed("half")
+    assert m.finish().trim() == "half"
+    assert m.finish().trim() == ""
+}
+
+test "a link shows where it really goes" {
+    let m = Markdown.new(60)
+    let _ = m.feed("[google](https://evil.example)")
+    assert m.finish().contains("https://evil.example")
+}
+
+test "a diff is colored line by line" {
+    assert diff("- a\n+ b\n") == "    \u{1b}[31m- a\u{1b}[0m\n    \u{1b}[32m+ b\u{1b}[0m\n"
+}

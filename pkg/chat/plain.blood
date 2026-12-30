@@ -2,11 +2,7 @@ namespace chat
 
 priv const MAX_ARGS: u64 = 100
 
-pub service Page {
-    fn end_line()
-}
-
-pub layer Screen: agent.Observer, Page needs { std.sys.Stdio } {
+pub layer Plain: agent.Observer, Page needs { std.sys.Stdio } {
     let mid_line: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic<bool>(false)
 
     fn notice(event: agent.Event) {
@@ -24,16 +20,31 @@ pub layer Screen: agent.Observer, Page needs { std.sys.Stdio } {
         }
     }
 
-    fn end_line() { close_line(mid_line) }
+    fn welcome(_about: About) { info("$HELP\n") }
+
+    fn prompt() { info("\n> ") }
+
+    fn begin() {}
+
+    fn say(said: str) { answer("${text.without_controls(said)}\n") }
+
+    fn finish(usage: agent.Usage) {
+        close_line(mid_line)
+        if usage.total() == 0 { return }
+        info("tokens: ${usage.input} in (${usage.cached} cached), ${usage.output} out, $$${std.text.fmt_f64_fixed(usage.cost, 6)}\n")
+    }
+
+    fn note(line: str) { info("$line\n") }
+
+    fn ask(approval: agent.Approval) {
+        let action = approval.plan.access.action
+        info("\n${wish(approval)}\n${text.reveal(approval.plan.preview)}Allow? [y] once, [a] ${always(action)}, [N] no: ")
+    }
 }
 
 priv fn close_line(mid_line: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Stdio } {
     if std.sync.Shared.with(mid_line, { flag => flag.swap(false, .SeqCst) }) { answer("\n") }
 }
-
-priv fn answer(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(s)) ?? () }
-
-pub fn info(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes(std.bytes.of_str(s)) ?? () }
 
 priv fn describe(call: message.ToolCall) -> str {
     "${text.reveal(call.name)} ${text.shorten(text.reveal(call.args), MAX_ARGS, "...")}"
@@ -42,9 +53,4 @@ priv fn describe(call: message.ToolCall) -> str {
 priv fn describe_result(result: message.ToolResult) -> str {
     if result.outcome is .Ok { return "ok, ${result.content.len()} bytes" }
     "${result.outcome.name()}: ${text.reveal(result.content)}"
-}
-
-priv fn print_usage(usage: agent.Usage) needs { std.sys.Stdio } {
-    if usage.total() == 0 { return }
-    info("tokens: ${usage.input} in (${usage.cached} cached), ${usage.output} out, $$${std.text.fmt_f64_fixed(usage.cost, 6)}\n")
 }

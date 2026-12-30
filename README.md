@@ -8,7 +8,10 @@ Needs Blood 0.0.26, Clang 16 or later, `curl`, and `runc` for the shell tool.
 blood build leto.main -o leto --release
 scripts/rootfs.sh
 ./leto "your question"
+./leto
 ```
+
+Without a question, leto opens a conversation; `/help` lists its commands. Colors are off when `NO_COLOR` is set or the output is not a terminal.
 
 `apps/leto` wires the program. Each folder in `pkg` is a package that declares its dependencies and the host access it may use.
 
