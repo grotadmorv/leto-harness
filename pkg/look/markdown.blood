@@ -1,0 +1,18 @@
+namespace look
+
+pub struct Markdown { priv renderer: md.Renderer }
+
+pub fn Markdown.new(width: u64) -> Markdown { Markdown { renderer: md.Renderer.ansi(width, .Gfm) } }
+
+pub fn Markdown.feed(mut m: Markdown, delta: str) -> str {
+    let out: Vec<u8> = []
+    m.renderer.feed(std.bytes.of_str(delta), mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn Markdown.finish(mut m: Markdown) -> str {
+    let out: Vec<u8> = []
+    m.renderer.finish_into(mut out)
+    m.renderer.reset()
+    std.text.from_utf8_lossy(out)
+}
