@@ -1,0 +1,10 @@
+Package {
+    name: "eval"
+    version: "0.1.0"
+    entry: "eval.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "config" }
+        Dep { name: "files" }
+    ]
+}

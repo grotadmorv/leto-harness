@@ -15,7 +15,7 @@ scripts/rootfs.sh
 ```sh
 blood check && blood lint
 blood test --skip-tag runc,http
-go run ./eval
+blood run eval.main
 ```
 
-`--tag runc` tests the real sandbox. The evaluation is a separate Go program that asks a real model; set `LETO_BIN` to use a binary you already built.
+`--tag runc` tests the real sandbox. `--tag http` needs `python3 pkg/curl/testdata/server.py` running. The evaluation asks a real model and needs `OPENROUTER_API_KEY`.
