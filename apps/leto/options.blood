@@ -1,7 +1,7 @@
 namespace leto
 
 priv const ENV_FILE: str = ".env.dev"
-priv const DEFAULT_MODEL: str = "openai/gpt-6-luna"
+priv const DEFAULT_MODEL: str = "mistralai/mistral-5-flash"
 
 @derive(cli.Command)
 @cli.Command(name: "leto", about: "Ask an agent about the project in this folder")
