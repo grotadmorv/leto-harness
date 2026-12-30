@@ -1,0 +1,8 @@
+namespace leto
+
+@derive(Eq, Show)
+priv struct Failure { reason: str }
+
+priv fn failure(reason: str) -> Failure { Failure { reason: reason.clone() } }
+
+priv fn io_failure(error: std.sys.IoError) -> Failure { Failure { reason: files.explain(error) } }

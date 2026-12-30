@@ -1,0 +1,58 @@
+namespace leto
+
+priv fn shipped() -> policy.Engine fails { policy.InvalidRule } { policy.Engine.new(default_rules())? }
+
+priv fn effect_of(engine: policy.Engine, action: policy.Action, resource: str) -> policy.Effect {
+    engine.decide(policy.Request { action, resource: resource.clone() }).effect
+}
+
+test "the default rules protect secrets" {
+    let engine = shipped()?
+    assert effect_of(engine, .ReadFile, "main.go") is .Allow
+    assert effect_of(engine, .WriteFile, "main.go") is .Ask
+    assert !is_secret(engine, "main.go")
+    for path in [".env.dev", "deploy/.env", ".git/hooks/x", "certs/leto.pem", "home/.ssh/id_ed"] {
+        assert is_secret(engine, path)
+        assert effect_of(engine, .WriteFile, path) is .Deny
+    }
+}
+
+test "only writing commands need approval" {
+    let engine = shipped()?
+    for command in ["ls", "ls /tmp", "/bin/ls\npwd", "/"] {
+        assert effect_of(engine, .Execute, command) is .Ask
+        assert effect_of(engine, .Inspect, command) is .Allow
+    }
+}
+
+test "project instructions cannot leak a secret" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("leto")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let engine = shipped()?
+        let workspace = tool.Workspace.open(dir)?
+        assert project_instructions(engine, workspace)? == ""
+        std.sys.write_text("$dir/.env.dev", "KEY=1")?
+        std.sys.Fs.symlink(".env.dev", "$dir/$INSTRUCTIONS_FILE")?
+        assert (try project_instructions(engine, workspace)).is_err()
+        std.sys.Fs.remove("$dir/$INSTRUCTIONS_FILE")?
+        std.sys.write_text("$dir/$INSTRUCTIONS_FILE", "use tabs")?
+        assert project_instructions(engine, workspace)?.contains("use tabs")
+    }
+}
+
+test "forbidden skills are not listed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let temp = std.r#test.TempDir.with_prefix("leto")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        for name in ["commit", "deploy"] {
+            std.sys.Fs.make_dir_all("$dir/$name")?
+            std.sys.write_text("$dir/$name/SKILL.md", "---\nname: $name\ndescription: d\n---\nbody")?
+        }
+        let engine = shipped()?.override_with([rule("no-deploy", .Deny, [.ReadSkill], "deploy")])?
+        assert [s.name.clone() for s in load_skills(engine, dir)?] == ["commit"].to_vec()
+        assert (try load_skills(engine, "skills")).is_err()
+    }
+}

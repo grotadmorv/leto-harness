@@ -20,6 +20,10 @@ pub struct Chat {
     priv postponed: u64 = 0
 }
 
+pub fn Chat.new(a: agent.Agent, history: [message.Message], compact_at: u64) -> Chat {
+    Chat { agent: a.clone(), history: history.to_vec(), compact_at }
+}
+
 pub fn Chat.say(mut c: Chat, question: str) -> Outcome
     needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, Page, Store, std.sys.Stdio } {
     let turn = c.agent.run(prompt.ask(c.history, question))

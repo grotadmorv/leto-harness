@@ -1,0 +1,23 @@
+Package {
+    name: "leto"
+    version: "0.1.0"
+    entry: "leto.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio, .Tty]
+    deps: [
+        Dep { name: "agent" }
+        Dep { name: "chat" }
+        Dep { name: "config" }
+        Dep { name: "curl" }
+        Dep { name: "explore" }
+        Dep { name: "files" }
+        Dep { name: "memory" }
+        Dep { name: "message" }
+        Dep { name: "openrouter" }
+        Dep { name: "policy" }
+        Dep { name: "prompt" }
+        Dep { name: "sandbox" }
+        Dep { name: "session" }
+        Dep { name: "skill" }
+        Dep { name: "tool" }
+    ]
+}

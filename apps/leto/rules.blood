@@ -1,0 +1,38 @@
+namespace leto
+
+priv fn default_rules() -> Vec<policy.Rule> {
+    [
+        rule("read-workspace", .Allow, [.ReadFile], "*")
+        rule("write-workspace", .Ask, [.WriteFile], "*")
+        rule("explore", .Allow, [.Inspect], "*")
+        rule("run-command", .Ask, [.Execute], "*")
+        rule("remember", .Ask, [.Remember], "*")
+        rule("read-skill", .Allow, [.ReadSkill], "*")
+        rule("explore-project", .Allow, [.Delegate], "*")
+        rule("no-env", .Deny, [.ReadFile, .WriteFile], ".env*")
+        rule("no-git", .Deny, [.ReadFile, .WriteFile], ".git")
+        rule("no-ssh", .Deny, [.ReadFile, .WriteFile], ".ssh")
+        rule("no-pem", .Deny, [.ReadFile, .WriteFile], "*.pem")
+        rule("no-key", .Deny, [.ReadFile, .WriteFile], "*.key")
+    ]
+}
+
+priv fn rule(id: str, effect: policy.Effect, actions: [policy.Action], pattern: str) -> policy.Rule {
+    policy.Rule { id: id.clone(), effect, actions: actions.to_vec(), pattern: pattern.clone() }
+}
+
+priv fn load_policy(config_dir: str) -> policy.Engine needs { std.sys.Fs } fails { Failure } {
+    try { policy.Engine.new(default_rules())?.override_with(config.project_rules(config_dir, ".")?)? } catch {
+        policy.InvalidRule { id, reason } => fail failure("rule $id: $reason")
+        config.Invalid { reason } => fail failure(reason)
+        std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() })
+    }
+}
+
+priv fn is_secret(engine: policy.Engine, path: str) -> bool {
+    engine.decide(policy.Request { action: .ReadFile, resource: path.clone() }).effect is .Deny
+}
+
+priv layer PolicySecrecy(move engine: policy.Engine): sandbox.Secrecy {
+    fn is_hidden(path: str) -> bool { is_secret(engine, path) }
+}

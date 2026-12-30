@@ -1,0 +1,57 @@
+namespace leto
+
+priv const INSTRUCTIONS_FILE: str = "AGENTS.md"
+
+priv struct Places {
+    config_dir: str
+    data_dir: str
+}
+
+priv fn find_places() -> Places needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+    let .Some(home) = std.sys.home_dir() else { fail failure("HOME is not set") }
+    let .Some(config_dir) = std.sys.config_dir() else { fail failure("no configuration folder") }
+    let shared = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    let data_dir = std.path.join(if shared.is_empty() { "$home/.local/share" } else { shared }, "leto")
+    keep_out_of_reach(data_dir)?
+    Places { config_dir, data_dir }
+}
+
+priv fn keep_out_of_reach(path: str) needs { std.sys.Fs } fails { Failure } {
+    try { config.check_out_of_reach(".", [path.clone()])? } catch {
+        config.Invalid { reason } => fail failure(reason)
+        std.sys.IoError { kind, path: at } => fail io_failure(std.sys.IoError { kind, path: at.clone() })
+    }
+}
+
+priv fn load_skills(engine: policy.Engine, dir: str) -> Vec<skill.Skill> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    keep_out_of_reach(dir)?
+    let loaded = skill.load(dir) catch { error => fail io_failure(error) }
+    for problem in loaded.problems { chat.info("leto: $problem\n") }
+    [s.clone() for s in loaded.skills if !(engine.decide(policy.Request { action: .ReadSkill, resource: s.name.clone() }).effect is .Deny)]
+}
+
+priv fn project_instructions(engine: policy.Engine, workspace: tool.Workspace) -> str needs { std.sys.Fs } fails { Failure } {
+    if !workspace.exists(INSTRUCTIONS_FILE) { return "" }
+    try {
+        let path = workspace.locate(INSTRUCTIONS_FILE)?
+        if !(engine.decide(policy.Request { action: .ReadFile, resource: path.clone() }).effect is .Allow) {
+            fail failure("$INSTRUCTIONS_FILE points to a protected file")
+        }
+        workspace.read(path)?
+    } catch {
+        agent.ToolError { reason, .. } => fail failure("$INSTRUCTIONS_FILE: $reason")
+        Failure { reason } => fail failure(reason)
+    }
+}
+
+priv fn opening(engine: policy.Engine, kit: tool.Kit) -> Vec<message.Message> needs { std.sys.Fs } fails { Failure } {
+    let remembered = try { kit.notes.text()? } catch {
+        memory.Refused { reason } => fail failure(reason)
+        std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() })
+    }
+    prompt.open(prompt.Context {
+        instructions: project_instructions(engine, kit.workspace)?
+        memory: remembered
+        skills: skill.index(kit.skills)
+    })
+}

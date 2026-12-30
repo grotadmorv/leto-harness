@@ -1,0 +1,111 @@
+namespace leto
+
+priv const COMMAND_LIMITS: sandbox.Limits = sandbox.Limits { memory: 536_870_912, processes: 128, timeout_ms: 60_000 }
+priv const LIMITS: agent.Limits = agent.Limits { steps: 8, output_tokens: 4096, fresh_tokens: 20_000 }
+priv const HELPER_LIMITS: agent.Limits = agent.Limits { steps: 5, output_tokens: 600, fresh_tokens: 8_000 }
+priv const COMPACT_AT: u64 = 12_000
+priv const INTERRUPTED: u8 = 130
+
+bundle Machine = {
+    std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Poll.Live, std.sys.Signals.Live
+    std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live
+}
+
+pub fn main() -> u8 {
+    provide { Machine } { cli.run<Options>({ options => report(try start(options)) }) }
+}
+
+priv fn report(result: Result<chat.Outcome, Failure>) -> u8 needs { std.sys.Stdio } {
+    match result {
+        .Ok(.Done) => 0
+        .Ok(.Interrupted) => INTERRUPTED
+        .Ok(.Failed { reason }) | .Err(Failure { reason }) => {
+            chat.info("leto: $reason\n")
+            1
+        }
+    }
+}
+
+priv fn start(options: Options) -> chat.Outcome needs { Machine } fails { Failure } {
+    let choices = choose(options)?
+    let places = find_places()?
+    let engine = load_policy(places.config_dir)?
+    let workspace = tool.Workspace.open(".") catch { error => fail io_failure(error) }
+    let project = workspace.dir()
+    let kit = tool.Kit {
+        tools: [.ReadFile, .WriteFile, .EditFile]
+        workspace
+        notes: memory.Store.new("${places.data_dir}/memory", project)
+        skills: load_skills(engine, "${places.config_dir}/leto/skills")?
+    }
+    if !kit.skills.is_empty() { kit.tools.push(.Skill) }
+    if std.sys.Stdio.is_tty(0) { kit.tools.push(.Memory) }
+    let (saved, history) = open_session("${places.data_dir}/sessions", project, choices.resume)?
+    let id = saved.id.clone()
+    let held: std.sync.Shared<std.sync.Mutex<session.Session>> = std.sync.Shared.new_mutex<session.Session>(move saved)
+    defer close_session(move held)
+    let started = if history.is_empty() { opening(engine, kit)? } else { history }
+    let c = chat.Chat.new(agent.Agent.new(id, choices.model, engine, LIMITS), started, COMPACT_AT)
+    let setup = find_sandbox(places.data_dir)
+    try {
+        provide { PolicySecrecy(engine.clone()), Disk(held), chat.CtrlC.Watch } {
+            if setup is .Some(found) {
+                kit.tools.push(.Bash)
+                provide { sandbox.Shell.Runc(found.clone()) } {
+                    sandbox.Shell.warm()
+                    converse(mut c, choices, kit)?
+                }
+            } else {
+                provide { sandbox.Shell.Missing } { converse(mut c, choices, kit)? }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() })
+        Failure { reason } => fail failure(reason)
+    }
+}
+
+priv fn find_sandbox(data_dir: str) -> Option<sandbox.Setup> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { .Some(sandbox.Setup.find("$data_dir/rootfs", ".", COMMAND_LIMITS)?) } catch {
+        sandbox.Broken { reason } => {
+            chat.info("leto: bash is disabled: $reason\n")
+            .None
+        }
+        std.sys.IoError { kind, path } => {
+            chat.info("leto: bash is disabled: $path: ${kind.message()}\n")
+            .None
+        }
+    }
+}
+
+priv fn converse(mut c: chat.Chat, choices: Choices, kit: tool.Kit) -> chat.Outcome
+    needs { Machine, sandbox.Shell, agent.Interrupt, chat.CtrlC, chat.Store } fails { Failure } {
+    let helper = helper_for(c.agent, choices.helper_model)?
+    provide {
+        curl.Curl
+        openrouter.Client(openrouter.DEFAULT_URL.clone(), choices.key.clone())
+        chat.Screen
+        chat.Keyboard.Stdin
+        tool.Local(kit.clone())
+        explore.WithExplore(move helper)
+    } {
+        if std.sys.Stdio.is_tty(0) {
+            provide { chat.Approver } { answer(mut c, choices.question) }
+        } else {
+            provide { agent.Approver.Nobody } { answer(mut c, choices.question) }
+        }
+    }
+}
+
+priv fn answer(mut c: chat.Chat, question: str) -> chat.Outcome
+    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, chat.Page, chat.Store, chat.Keyboard, chat.CtrlC, std.sys.Stdio } {
+    if !question.is_empty() { return c.say(question) }
+    c.talk()
+    .Done
+}
+
+priv fn helper_for(main: agent.Agent, model: str) -> agent.Agent needs { std.sys.Random } fails { Failure } {
+    let engine = explore.read_only(main.policy) catch { error => fail failure("rule ${error.id}: ${error.reason}") }
+    let id = files.random_id() catch { error => fail io_failure(error) }
+    agent.Agent.new(id, model, engine, HELPER_LIMITS)
+}

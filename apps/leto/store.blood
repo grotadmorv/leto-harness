@@ -1,0 +1,39 @@
+namespace leto
+
+priv layer Disk(held: view std.sync.Shared<std.sync.Mutex<session.Session>>): chat.Store needs { std.sys.Fs, std.sys.Clock } {
+    fn append(history: Vec<message.Message>) fails { chat.NotSaved } {
+        let done = std.sync.Shared.with_mutex(held, { mut s => try save(mut s, history, false) })
+        done?
+    }
+
+    fn compact(history: Vec<message.Message>) fails { chat.NotSaved } {
+        let done = std.sync.Shared.with_mutex(held, { mut s => try save(mut s, history, true) })
+        done?
+    }
+}
+
+priv fn save(mut s: session.Session, history: Vec<message.Message>, compacted: bool) needs { std.sys.Fs, std.sys.Clock } fails { chat.NotSaved } {
+    try { if compacted { s.compact(history)? } else { s.append(history)? } } catch {
+        session.AlreadyOpen {} => fail chat.NotSaved { reason: "already open elsewhere" }
+        std.sys.IoError { kind, path } => fail chat.NotSaved { reason: files.explain(std.sys.IoError { kind, path: path.clone() }) }
+    }
+}
+
+priv fn open_session(dir: str, project: str, resume: bool) -> (session.Session, Vec<message.Message>)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Failure } {
+    try {
+        if !resume { return (session.Session.new(dir, project)?, []) }
+        let (s, history) = session.Session.latest(dir, project)?
+        chat.info("resumed: ${history.len()} messages\n")
+        (move s, history)
+    } catch {
+        session.NoneSaved {} => fail failure("no conversation to resume in this project")
+        session.AlreadyOpen {} => fail failure("this conversation is already open")
+        session.Damaged { reason } => fail failure(reason)
+        std.sys.IoError { kind, path } => fail io_failure(std.sys.IoError { kind, path: path.clone() })
+    }
+}
+
+priv fn close_session(move held: std.sync.Shared<std.sync.Mutex<session.Session>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move held, { move s => s.close() })
+}
