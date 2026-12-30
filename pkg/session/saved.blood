@@ -1,0 +1,40 @@
+namespace session
+
+priv const MOST_LISTED: u64 = 9
+
+@derive(Eq, Show)
+pub struct Saved {
+    pub name: str
+    pub title: str
+    pub age_seconds: u64
+}
+
+pub fn Session.others(s: Session) -> Vec<Saved> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let found: Vec<Saved> = []
+    if !std.sys.Fs.exists(s.dir)? { return found }
+    let now = std.sys.Clock.wall()
+    for entry in std.sys.Fs.list(s.dir)? {
+        if !entry.name.ends_with(".jsonl") || entry.name.ends_with("-${s.id}.jsonl") { continue }
+        let path = std.path.join(s.dir, entry.name)
+        let title = title_of(path, s.workspace) catch { std.sys.IoError { .. } | Damaged { .. } => continue }
+        let age = std.num.max(now.ns - std.sys.Fs.stat(path)?.modified.ns, 0) / NANOS_PER_SECOND
+        found.push(Saved { name: entry.name.clone(), title, age_seconds: age.to_u64() })
+    }
+    found.sort_by_key({ saved => saved.age_seconds })
+    found.truncate(MOST_LISTED)
+    found
+}
+
+pub fn Session.switch(mut s: Session, name: str) -> Vec<message.Message>
+    needs { std.sys.Fs } fails { AlreadyOpen, Damaged, std.sys.IoError } {
+    let (next, history) = open(s.dir, name, s.workspace)?
+    let previous = std.mem.replace(mut s, move next)
+    previous.close()
+    history
+}
+
+priv fn title_of(path: str, workspace: str) -> str needs { std.sys.Fs } fails { Damaged, std.sys.IoError } {
+    let journal = replay(std.text.from_utf8_lossy(std.sys.Fs.read(path)?), workspace)?
+    if journal.title.is_empty() { fail Damaged { reason: "no question" } }
+    journal.title.clone()
+}

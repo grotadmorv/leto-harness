@@ -40,7 +40,7 @@ priv fn explore(helper: agent.Agent, task: str) -> agent.Output
     let answer = turn.messages[turn.messages.len() - 1].text()
     match turn.stop {
         .Answered { finish } => {
-            if answer.is_empty() { fail agent.ToolError { reason: "the helper gave no answer", usage: turn.usage } }
+            if answer.is_empty() { fail agent.ToolError { reason: "the helper gave no answer (${finish.name()})", usage: turn.usage } }
             let content = if finish is .Stop { answer } else { "[incomplete: ${finish.name()}]\n$answer" }
             agent.Output { content, usage: turn.usage }
         }
@@ -53,6 +53,6 @@ priv fn conclude(a: agent.Agent, turn: agent.Turn) -> agent.Output needs { agent
         error => fail agent.ToolError { reason: error.text(), usage: turn.usage }
     }
     let usage = turn.usage.plus(summary.usage)
-    let .Some(answer) = summary.text else { fail agent.ToolError { reason: "the helper gave no answer", usage } }
+    let .Some(answer) = summary.text else { fail agent.ToolError { reason: "the helper gave no answer after its limit (${summary.finish.name()})", usage } }
     agent.Output { content: "[incomplete: limit reached]\n$answer", usage }
 }

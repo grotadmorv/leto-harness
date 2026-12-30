@@ -3,6 +3,7 @@ namespace agent
 @derive(Eq, Show)
 pub struct Summary {
     pub text: Option<str>
+    pub finish: Finish
     pub usage: Usage
 }
 
@@ -10,5 +11,5 @@ pub fn Agent.summarize(a: Agent, request: [message.Message]) -> Summary needs { 
     let reply = Model.stream(a.request(request), { _text => () })?
     let text = reply.message.text()
     let is_usable = reply.finish is .Stop && !text.is_empty() && reply.message.tool_calls().is_empty()
-    Summary { text: if is_usable { .Some(text) } else { .None }, usage: reply.usage }
+    Summary { text: if is_usable { .Some(text) } else { .None }, finish: reply.finish, usage: reply.usage }
 }

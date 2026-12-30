@@ -3,6 +3,20 @@ namespace chat
 pub service Store {
     fn append(history: Vec<message.Message>) fails { NotSaved }
     fn compact(history: Vec<message.Message>) fails { NotSaved }
+    fn others() -> Vec<Past> fails { NotSaved }
+    fn switch(name: str) -> Resumed fails { NotSaved }
+}
+
+@derive(Eq, Show)
+pub struct Past {
+    pub name: str
+    pub title: str
+    pub age_seconds: u64
+}
+
+pub struct Resumed {
+    pub id: str
+    pub history: Vec<message.Message>
 }
 
 @derive(Eq, Show)
@@ -71,6 +85,7 @@ pub fn Chat.talk(mut c: Chat, about: About)
             .Cost => Page.note("${spending(c.spent)} since leto started")
             .Help => Page.note(COMMANDS_HELP.trim())
             .Model { name } => c.use_model(name)
+            .Resume => c.resume()
             .Quit => break
             .Unknown { name } => Page.note("unknown command ${text.reveal(name)}, /help lists them")
             .Question => tell(c.say(line))

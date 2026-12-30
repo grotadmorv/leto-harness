@@ -10,6 +10,16 @@ priv layer Disk(held: view std.sync.Shared<std.sync.Mutex<session.Session>>): ch
         let done = std.sync.Shared.with_mutex(held, { mut s => try save(mut s, history, true) })
         done?
     }
+
+    fn others() -> Vec<chat.Past> fails { chat.NotSaved } {
+        let found = std.sync.Shared.with_mutex(held, { mut s => try others_of(s) })
+        found?
+    }
+
+    fn switch(name: str) -> chat.Resumed fails { chat.NotSaved } {
+        let resumed = std.sync.Shared.with_mutex(held, { mut s => try switch_to(mut s, name) })
+        resumed?
+    }
 }
 
 priv fn save(mut s: session.Session, history: Vec<message.Message>, compacted: bool) needs { std.sys.Fs, std.sys.Clock } fails { chat.NotSaved } {
@@ -17,6 +27,20 @@ priv fn save(mut s: session.Session, history: Vec<message.Message>, compacted: b
         session.AlreadyOpen {} => fail chat.NotSaved { reason: "already open elsewhere" }
         std.sys.IoError { kind, path } => fail chat.NotSaved { reason: files.explain(std.sys.IoError { kind, path: path.clone() }) }
     }
+}
+
+priv fn others_of(s: session.Session) -> Vec<chat.Past> needs { std.sys.Fs, std.sys.Clock } fails { chat.NotSaved } {
+    let found = s.others() catch { error => fail chat.NotSaved { reason: files.explain(error) } }
+    [chat.Past { name: saved.name.clone(), title: saved.title.clone(), age_seconds: saved.age_seconds } for saved in found]
+}
+
+priv fn switch_to(mut s: session.Session, name: str) -> chat.Resumed needs { std.sys.Fs } fails { chat.NotSaved } {
+    let history = s.switch(name) catch {
+        session.AlreadyOpen {} => fail chat.NotSaved { reason: "already open elsewhere" }
+        session.Damaged { reason } => fail chat.NotSaved { reason: reason.clone() }
+        std.sys.IoError { kind, path } => fail chat.NotSaved { reason: files.explain(std.sys.IoError { kind, path: path.clone() }) }
+    }
+    chat.Resumed { id: s.id.clone(), history }
 }
 
 priv fn open_session(dir: str, project: str, resume: bool) -> (session.Session, Vec<message.Message>)

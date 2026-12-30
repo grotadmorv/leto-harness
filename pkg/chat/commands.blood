@@ -1,17 +1,18 @@
 namespace chat
 
-priv const COMMANDS: [str; 5] = ["/compact", "/cost", "/help", "/model", "/quit"]
+priv const COMMANDS: [str; 6] = ["/compact", "/cost", "/help", "/model", "/quit", "/resume"]
 
 priv const COMMANDS_HELP: str = """
     /compact       summarize the conversation to make it shorter
     /cost          show what this session has cost
     /model [name]  show or change the model
+    /resume        go back to another conversation of this project
     /quit          leave, like Ctrl+D
     Tab completes a command, the arrows bring back past questions, Alt+Enter starts a new line.
     """
 
 @derive(Eq, Show)
-priv enum Request { Nothing, Compact, Cost, Help, Model { name: str }, Quit, Unknown { name: str }, Question }
+priv enum Request { Nothing, Compact, Cost, Help, Model { name: str }, Resume, Quit, Unknown { name: str }, Question }
 
 priv fn request_of(line: str) -> Request {
     if line.is_empty() { return .Nothing }
@@ -21,6 +22,7 @@ priv fn request_of(line: str) -> Request {
         "/cost" => .Cost
         "/help" => .Help
         "/model" => .Model { name: line[words[0].len()..line.len()].trim() }
+        "/resume" => .Resume
         "/quit" => .Quit
         _ => if words.len() == 1 && line.starts_with("/") && !line[1..line.len()].contains("/") { .Unknown { name: line.clone() } } else { .Question }
     }
