@@ -2,6 +2,7 @@ namespace session
 
 priv struct Journal {
     id: str
+    title: str = ""
     history: Vec<message.Message>
     length: u64
 }
@@ -28,8 +29,18 @@ priv fn apply(mut journal: Journal, record: Record, workspace: str) fails { Dama
             }
             journal.id = record.id.clone()
         }
-        "turn" => { for m in messages { journal.history.push(m.clone()) } }
+        "turn" => {
+            if journal.title.is_empty() { journal.title = question_in(messages) }
+            for m in messages { journal.history.push(m.clone()) }
+        }
         "compaction" => { journal.history = messages }
         _ => fail Damaged { reason: "unknown record ${record.kind}" }
     }
+}
+
+priv fn question_in(messages: [message.Message]) -> str {
+    for m in messages {
+        if m.role is .User && !m.parts.is_empty() && m.parts[m.parts.len() - 1] is .Text { text } { return text.clone() }
+    }
+    ""
 }

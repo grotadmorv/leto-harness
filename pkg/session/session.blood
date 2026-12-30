@@ -25,7 +25,13 @@ pub fn Session.new(dir: str, workspace: str) -> Session needs { std.sys.Random }
 pub fn Session.latest(dir: str, workspace: str) -> (Session, Vec<message.Message>)
     needs { std.sys.Fs } fails { NoneSaved, AlreadyOpen, Damaged, std.sys.IoError } {
     let project = project_dir(dir, workspace)
-    let path = std.path.join(project, last_file(project)?)
+    let (session, history) = open(project, last_file(project)?, workspace)?
+    (move session, history)
+}
+
+priv fn open(project: str, name: str, workspace: str) -> (Session, Vec<message.Message>)
+    needs { std.sys.Fs } fails { AlreadyOpen, Damaged, std.sys.IoError } {
+    let path = std.path.join(project, name)
     let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
     errdefer std.sys.Fs.close_quiet(move fd)
     lock(fd)?
@@ -36,7 +42,7 @@ pub fn Session.latest(dir: str, workspace: str) -> (Session, Vec<message.Message
     if journal.length < raw.len() { std.sys.Fs.truncate(fd, journal.length)? }
     let session = Session {
         id: journal.id.clone()
-        dir: project
+        dir: project.clone()
         workspace: workspace.clone()
         file: .Some(move fd)
         saved: journal.history.len()

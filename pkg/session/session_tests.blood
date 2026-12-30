@@ -31,6 +31,13 @@ priv fn save(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random 
     s.id.clone()
 }
 
+priv fn compact_latest(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { NoneSaved, AlreadyOpen, Damaged, std.sys.IoError } {
+    let (s, history) = Session.latest(dir, "/project")?
+    defer s.close()
+    s.compact(followed([say(.System, "rules")], "summary", "done"))?
+    s.compact(history)?
+}
+
 priv enum Opened { Resumed { id: str, history: Vec<message.Message> }, NoneSaved, AlreadyOpen, Damaged, Broken }
 
 priv fn reopen(dir: str, workspace: str) -> Opened needs { std.sys.Fs } {
@@ -122,4 +129,28 @@ test "files written by the first version of leto are readable" {
         ""
     ], "\n")
     assert replay(raw, "/project")?.history == [say(.User, "hi")]
+}
+
+test "another conversation is listed and taken over" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("session")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let old = save(dir)?
+        compact_latest(dir)?
+        let s = Session.new(dir, "/project")?
+        defer s.close()
+        s.append([say(.User, "new one"), say(.Assistant, "yes")])?
+        std.sys.write_text(std.path.join(project_dir(dir, "/project"), "broken.jsonl"), "{}\n")?
+        let others = s.others()?
+        assert [saved.title.clone() for saved in others] == ["read a"].to_vec()
+        let mine = s.id.clone()
+        assert s.switch(others[0].name)? == followed(first(), "again", "done")
+        assert s.id == old
+        s.append(followed(followed(first(), "again", "done"), "more", "sure"))?
+        assert [saved.title.clone() for saved in s.others()?] == ["new one"].to_vec()
+        let (freed, _) = open(project_dir(dir, "/project"), s.others()?[0].name, "/project")?
+        assert freed.id == mine
+        freed.close()
+    }
 }

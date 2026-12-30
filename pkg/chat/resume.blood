@@ -1,0 +1,39 @@
+namespace chat
+
+priv const MAX_TITLE: u64 = 60
+
+pub fn Chat.resume(mut c: Chat) needs { Page, Store, Questions } {
+    let others = Store.others() catch { NotSaved { reason } => return Page.note("leto: $reason") }
+    if others.is_empty() { return Page.note("no other conversation in this project") }
+    Page.note(listing(others))
+    Page.prompt()
+    let choice = std.text.parse_u64(Questions.next([]) ?? "") ?? 0
+    if choice == 0 || choice > others.len() { return Page.note("nothing resumed") }
+    let resumed = Store.switch(others[choice - 1].name) catch { NotSaved { reason } => return Page.note("leto: $reason") }
+    c.agent.session = resumed.id.clone()
+    c.history = resumed.history.clone()
+    c.postponed = 0
+    Page.note("resumed: ${title(others[choice - 1])}")
+    Page.begin()
+    Page.say(c.history[c.history.len() - 1].text())
+    Page.finish(agent.Usage {})
+}
+
+priv fn listing(others: [Past]) -> str {
+    let lines: Vec<str> = []
+    for i in 0..others.len() { lines.push("  ${i + 1}  ${age(others[i].age_seconds)}  ${title(others[i])}") }
+    "${std.text.join(lines, "\n")}\nWhich one? Enter alone keeps this conversation."
+}
+
+priv fn title(past: Past) -> str { text.shorten(text.reveal(past.title.replace("\n", " ")), MAX_TITLE, "…") }
+
+priv fn age(seconds: u64) -> str {
+    let out = ""
+    std.text.push_pad_end(mut out, if seconds < 60 { "just now" } else { ago(seconds) }, 12, std.text.Char(' '))
+    out
+}
+
+priv fn ago(seconds: u64) -> str {
+    let (count, unit) = if seconds < 3600 { (seconds / 60, "min") } else if seconds < 86_400 { (seconds / 3600, "h") } else { (seconds / 86_400, "days") }
+    "$count $unit ago"
+}

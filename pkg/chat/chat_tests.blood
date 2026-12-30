@@ -14,6 +14,15 @@ priv layer Store.Counter: Store, Saved {
 
     fn compact(_history: Vec<message.Message>) fails { NotSaved } { std.sync.Shared.with_mutex(counts, { mut c => c.1 += 1 }) }
 
+    fn others() -> Vec<Past> fails { NotSaved } {
+        [Past { name: "old.jsonl", title: "why\n\u{1b}?", age_seconds: 7200 }]
+    }
+
+    fn switch(name: str) -> Resumed fails { NotSaved } {
+        if name != "old.jsonl" { fail NotSaved { reason: "unknown" } }
+        Resumed { id: "old", history: [message.Message.from_text(.User, "why"), message.Message.from_text(.Assistant, "because")] }
+    }
+
     fn turns() -> u64 { std.sync.Shared.with_mutex(counts, { c => c.0 }) }
 
     fn compactions() -> u64 { std.sync.Shared.with_mutex(counts, { c => c.1 }) }
@@ -219,7 +228,7 @@ test "the rich page shows the whole request before asking" {
 
 test "commands are told apart from questions" {
     for pair in [
-        ("", Request.Nothing), ("/compact", Request.Compact), ("/cost", Request.Cost), ("/help", Request.Help), ("/quit", Request.Quit)
+        ("", Request.Nothing), ("/compact", Request.Compact), ("/cost", Request.Cost), ("/help", Request.Help), ("/quit", Request.Quit), ("/resume", Request.Resume)
         ("/model", Request.Model { name: "" }), ("/model a/b", Request.Model { name: "a/b" }), ("/nope", Request.Unknown { name: "/nope" })
         ("/etc/hosts", Request.Question), ("/why is this slow", Request.Question), ("hello", Request.Question)
     ] { assert request_of(pair.0) == pair.1 }
@@ -233,5 +242,18 @@ test "commands act on the conversation" {
         c.talk(About { project: "p", model: "m", sandboxed: true })
         assert c.agent.model == "x/y" && agent.Model.TestLog.requests().len() == 1
         assert std.sys.Stdio.Capture.stderr_text()?.contains("1.5k tokens · $$0.0000 since leto started")
+    }
+}
+
+test "another conversation is resumed by its number" {
+    for pair in [("1\n", "old"), ("\n", "s"), ("2\n", "s"), ("x\n", "s")] {
+        let lines: Vec<Line> = [typed(pair.0), .Late]
+        provide { Keyboard.Script(move lines), Questions.Lines, Room } {
+            let c = start(1000, 2)?
+            c.resume()
+            assert (pair.0.clone(), c.agent.session.clone()) == (pair.0.clone(), pair.1.clone())
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("  1  2 h ago       why <U+001B>?\n")
+            assert std.sys.Stdio.Capture.stdout_text()? == (if pair.1 == "old" { "because\n" } else { "" })
+        }
     }
 }
