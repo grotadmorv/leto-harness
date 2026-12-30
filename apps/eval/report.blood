@@ -1,0 +1,77 @@
+namespace eval
+
+priv const RESULTS_FILE: str = "apps/eval/results.jsonl"
+
+@derive(std.Json)
+priv struct Graded {
+    case: str
+    pass: bool
+    @std.Json(omit_empty) reason: str = ""
+    tokens: u64
+    cost: f64
+    seconds: f64
+}
+
+@derive(std.Json)
+priv struct Report {
+    time: str
+    commit: str
+    args: Vec<str>
+    passed: u64
+    total: u64
+    cost: f64
+    results: Vec<Graded>
+}
+
+@derive(Copy)
+priv struct Spent {
+    tokens: u64 = 0
+    cost: f64 = 0.0
+}
+
+priv fn spent_in(trace: str) -> Spent {
+    let spent = Spent {}
+    for line in trace.lines() {
+        let words = line.split(" ")
+        if words.len() != 8 || words[0] != "tokens:" { continue }
+        spent.tokens += (std.text.parse_u64(words[1]) ?? 0) + (std.text.parse_u64(words[5]) ?? 0)
+        spent.cost += std.num.parse_f64(std.text.strip_prefix(words[7], "$$") ?? "0") ?? 0.0
+    }
+    spent
+}
+
+priv fn save(results: Vec<Graded>, args: Vec<str>, work: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let passed: u64 = 0
+    let cost: f64 = 0.0
+    for r in results {
+        if r.pass { passed += 1 }
+        cost += r.cost
+        let mark = if r.pass { "ok  " } else { "FAIL" }
+        let row = "$mark "
+        std.text.push_pad_end(mut row, r.case, 22, std.text.Char(' '))
+        std.text.push_pad_start(mut row, " ${r.tokens}", 8, std.text.Char(' '))
+        row.push(" tokens  $$${std.text.fmt_f64_fixed(r.cost, 6)}")
+        std.text.push_pad_start(mut row, std.text.fmt_f64_fixed(r.seconds, 1), 7, std.text.Char(' '))
+        say("${row}s  ${r.reason}\n")?
+    }
+    let total = results.len()
+    say("\n$passed/$total passed, $$${std.text.fmt_f64_fixed(cost, 6)}, transcripts in $work\n")?
+    let time = std.time.format_rfc3339(std.sys.Clock.wall())
+    append_line(std.json.encode(Report { time, commit: commit(), args: args.clone(), passed, total, cost, results: results.clone() }))?
+}
+
+priv fn append_line(line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(RESULTS_FILE, .Append)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str("$line\n"))?
+}
+
+priv fn commit() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for arg in ["describe", "--always", "--dirty"] { std.sys.arg(mut cmd, arg) }
+    try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => "unknown"
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(std.bytes.of_str(line))? }

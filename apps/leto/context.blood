@@ -8,10 +8,8 @@ priv struct Places {
 }
 
 priv fn find_places() -> Places needs { std.sys.Env, std.sys.Fs } fails { Failure } {
-    let .Some(home) = std.sys.home_dir() else { fail failure("HOME is not set") }
     let .Some(config_dir) = std.sys.config_dir() else { fail failure("no configuration folder") }
-    let shared = std.sys.Env.var("XDG_DATA_HOME") ?? ""
-    let data_dir = std.path.join(if shared.is_empty() { "$home/.local/share" } else { shared }, "leto")
+    let .Some(data_dir) = config.data_dir() else { fail failure("HOME is not set") }
     keep_out_of_reach(data_dir)?
     Places { config_dir, data_dir }
 }

@@ -13,9 +13,9 @@ scripts/rootfs.sh
 `apps/leto` wires the program. Each folder in `pkg` is a package that declares its dependencies and the host access it may use.
 
 ```sh
-blood check && blood lint
-blood test --skip-tag runc,http
-go run ./eval
+git config core.hooksPath .githooks
+scripts/check.sh
+blood run eval.main
 ```
 
-`--tag runc` tests the real sandbox. The evaluation is a separate Go program that asks a real model; set `LETO_BIN` to use a binary you already built.
+`scripts/check.sh` runs the lint and every test, including the real sandbox; the hook runs it before each push. The evaluation asks a real model and needs `OPENROUTER_API_KEY`.

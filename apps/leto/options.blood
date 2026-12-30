@@ -1,7 +1,7 @@
 namespace leto
 
 priv const ENV_FILE: str = ".env.dev"
-priv const DEFAULT_MODEL: str = "mistralai/mistral-small-2603"
+priv const DEFAULT_MODEL: str = "mistralai/mistral-5-flash"
 
 @derive(cli.Command)
 @cli.Command(name: "leto", about: "Ask an agent about the project in this folder")
@@ -26,19 +26,14 @@ priv struct Choices {
 
 priv fn choose(options: Options) -> Choices needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let env = config.read_env(ENV_FILE) catch { error => fail io_failure(error) }
-    let .Some(key) = setting(env, "OPENROUTER_API_KEY") else {
+    let .Some(key) = config.setting(env, "OPENROUTER_API_KEY") else {
         fail failure("OPENROUTER_API_KEY is not set, in the environment or in $ENV_FILE")
     }
     let question = std.text.join(options.question, " ").trim()
     if question.is_empty() && !std.sys.Stdio.is_tty(0) {
         fail failure("no question: leto \"your question\", or leto alone in a terminal")
     }
-    let model = options.model.clone() ?? setting(env, "LETO_MODEL") ?? DEFAULT_MODEL
-    let helper_model = options.helper_model.clone() ?? setting(env, "LETO_HELPER_MODEL") ?? model.clone()
+    let model = options.model.clone() ?? config.setting(env, "LETO_MODEL") ?? DEFAULT_MODEL
+    let helper_model = options.helper_model.clone() ?? config.setting(env, "LETO_HELPER_MODEL") ?? model.clone()
     Choices { key, model, helper_model, resume: options.resume, question }
-}
-
-priv fn setting(env: Map<str, str>, name: str) -> Option<str> needs { std.sys.Env } {
-    let value = std.sys.Env.var(name) ?? env.get_cloned(name) ?? ""
-    if value.is_empty() { .None } else { .Some(value) }
 }

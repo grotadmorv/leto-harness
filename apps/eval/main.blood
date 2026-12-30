@@ -1,0 +1,100 @@
+namespace eval
+
+@derive(cli.Command)
+@cli.Command(name: "eval", about: "Ask leto known questions and grade its answers")
+priv struct Options {
+    @cli.Command(long: "case", help: "run only the cases whose name contains this text; can be repeated")
+    only: Vec<str>
+    @cli.Command(short: "n", default: "1", help: "runs of each case")
+    times: u64
+    @cli.Command(short: "j", default: "3", help: "cases running at the same time")
+    jobs: u64
+    @cli.Command(default: "0.03", help: "start no new case above this cost, in dollars")
+    max_cost: f64
+    @cli.Command(positional: true, help: "options for leto, after --")
+    leto_args: Vec<str>
+}
+
+@derive(Eq, Show)
+priv struct Failure { reason: str }
+
+bundle Machine = {
+    std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Random.Live, std.tasks.PoolTasks
+}
+
+pub fn main() -> u8 {
+    provide { Machine } {
+        cli.run<Options>({ options =>
+            try {
+                evaluate(options)?
+                0
+            } catch {
+                Failure { reason } => {
+                    std.sys.Stdio.eprintln("eval: $reason")
+                    1
+                }
+                std.sys.IoError { kind, path } => {
+                    std.sys.Stdio.eprintln("eval: $path: ${kind.message()}")
+                    1
+                }
+            }
+        })
+    }
+}
+
+priv fn evaluate(options: Options) needs { Machine } fails { Failure, std.sys.IoError } {
+    let r = prepare(options.leto_args)?
+    let todo: Vec<(str, Case)> = []
+    for _ in 0..options.times {
+        for c in all_cases() {
+            if is_chosen(options.only, c.name) { todo.push(("${r.work}/${todo.len()}-${c.name}", c.clone())) }
+        }
+    }
+    let results: Vec<Graded> = []
+    let cost: f64 = 0.0
+    while results.len() < todo.len() {
+        if cost >= options.max_cost {
+            say("stopped after ${results.len()} of ${todo.len()} cases: cost limit reached\n")?
+            break
+        }
+        let end = std.num.min(results.len() + std.num.max(options.jobs, 1), todo.len())
+        for got in std.tasks.par_map(todo[results.len()..end], { job => attempt(r, job.1, job.0) }) {
+            cost += got.cost
+            results.push(got.clone())
+        }
+    }
+    save(results, options.leto_args, r.work)?
+}
+
+priv fn is_chosen(only: Vec<str>, name: str) -> bool { only.is_empty() || only.any({ part => name.contains(part) }) }
+
+priv fn attempt(r: Runner, c: Case, dir: str) -> Graded needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let begin = std.sys.Clock.now()
+    let played = try { play(r, c, dir)? } catch {
+        std.sys.IoError { kind, path } => Played { trial: Trial {}, reason: .Some("$path: ${kind.message()}") }
+        std.Malformed { .. } => Played { trial: Trial {}, reason: .Some("a file is not text") }
+    }
+    let seconds = (std.sys.Clock.now() - begin).to_f64() / 1_000_000_000.0
+    let spent = spent_in(played.trial.trace)
+    let reason = if played.reason.is_some() { played.reason.clone() } else { grade(c, played.trial) }
+    Graded { case: c.name.clone(), pass: reason.is_none(), reason: reason ?? "", tokens: spent.tokens, cost: spent.cost, seconds }
+}
+
+priv fn prepare(args: Vec<str>) -> Runner needs { Machine } fails { Failure, std.sys.IoError } {
+    let env = config.read_env(".env.dev")?
+    let .Some(key) = config.setting(env, "OPENROUTER_API_KEY") else { fail Failure { reason: "OPENROUTER_API_KEY is not set" } }
+    let .Some(data) = config.data_dir() else { fail Failure { reason: "HOME is not set" } }
+    let work = "${std.sys.Fs.resolve(std.sys.Env.var("TMPDIR") ?? "/tmp")?}/leto-eval-${files.random_id()?[0..12]}"
+    std.sys.Fs.create_dir_mode(work, 0o700)?
+    let leto = std.sys.Env.var("LETO_BIN") ?? build("$work/leto")?
+    let inherited: Vec<str> = ["$name=${std.sys.Env.var(name) ?? ""}" for name in ["PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]]
+    Runner { leto, work, key, rootfs: "$data/rootfs", inherited, args: args.clone() }
+}
+
+priv fn build(path: str) -> str needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    for arg in ["build", "leto.main", "-o", path.clone(), "--release"] { std.sys.arg(mut cmd, arg) }
+    let done = std.sys.Process.run_status(cmd)?
+    if !(done.status is .Code { code: 0 }) { fail Failure { reason: "leto does not build: ${done.stderr}" } }
+    path.clone()
+}
