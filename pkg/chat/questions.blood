@@ -1,0 +1,85 @@
+namespace chat
+
+priv const PASTE_MS: u64 = 30
+priv const INDENT: u64 = 2
+priv const PASTE_ON: str = "\u{1b}[?2004h"
+priv const PASTE_OFF: str = "\u{1b}[?2004l"
+
+pub service Questions {
+    fn next(asked: Vec<str>) -> Option<str>
+}
+
+pub layer Questions.Lines: Questions needs { Keyboard } {
+    fn next(_asked: Vec<str>) -> Option<str> {
+        let .Typed { text: question } = Keyboard.next(.None) else { return .None }
+        while Keyboard.next(.Some(PASTE_MS)) is .Typed { text: pasted } { question.push(pasted) }
+        .Some(question.trim())
+    }
+}
+
+pub layer Questions.Editor: Questions needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, agent.Interrupt } {
+    let pending: std.sync.Shared<std.sync.Mutex<std.bytes.Bytes>> = std.sync.Shared.new_mutex<std.bytes.Bytes>(std.bytes.Bytes.new())
+
+    fn next(asked: Vec<str>) -> Option<str> {
+        std.sync.Shared.with_mutex(pending, { mut bytes => edit(mut bytes, asked) })
+    }
+}
+
+priv fn edit(mut pending: std.bytes.Bytes, asked: [str]) -> Option<str>
+    needs { std.sys.Stdio, std.sys.Tty, std.sys.Poll, agent.Interrupt } {
+    let mode = enter_raw() catch {
+        std.sys.IoError { kind, .. } => {
+            info("leto: the terminal cannot be read: ${kind.message()}\n")
+            return .None
+        }
+    }
+    defer leave_raw(mode)
+    let e = editor.Editor.new(asked, COMMANDS)
+    let shown = editor.Place { column: INDENT }
+    while true {
+        let step: editor.Step = .Editing
+        while step is .Editing {
+            let .Some(key) = editor.take_key(mut pending) else { break }
+            step = e.press(key)
+        }
+        shown = redraw(e, shown)
+        match step {
+            .Submitted => return .Some(e.text.trim())
+            .Quit => return .None
+            .Editing => if !wait_for_bytes(mut pending) { return .None }
+        }
+    }
+    .None
+}
+
+priv fn wait_for_bytes(mut pending: std.bytes.Bytes) -> bool needs { std.sys.Stdio, std.sys.Poll, agent.Interrupt } {
+    while !(is_ready(POLL_MS) ?? true) {
+        if agent.Interrupt.is_requested() { return false }
+    }
+    (std.sys.Stdio.read_in(mut pending) ?? 0) > 0
+}
+
+priv fn redraw(e: editor.Editor, shown: editor.Place) -> editor.Place needs { std.sys.Stdio, std.sys.Tty } {
+    let frame = e.frame(columns(), INDENT)
+    info("${up(shown.row)}\r${right(INDENT)}\u{1b}[J${frame.text}${up(frame.end.row - frame.cursor.row)}\r${right(frame.cursor.column)}")
+    frame.cursor
+}
+
+priv fn up(rows: u64) -> str { if rows == 0 { "" } else { "\u{1b}[${rows}A" } }
+
+priv fn right(count: u64) -> str { if count == 0 { "" } else { "\u{1b}[${count}C" } }
+
+priv fn enter_raw() -> std.sys.TtyMode needs { std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(STDIN)
+    let mode = try std.sys.Tty.raw_mode(fd)
+    let _ = std.os.into_raw(move fd)
+    info(PASTE_ON)
+    mode?
+}
+
+priv fn leave_raw(mode: std.sys.TtyMode) needs { std.sys.Stdio, std.sys.Tty } {
+    info("$PASTE_OFF\r\n")
+    let fd = std.os.from_raw(STDIN)
+    std.sys.Tty.restore(fd, mode) ?? ()
+    let _ = std.os.into_raw(move fd)
+}

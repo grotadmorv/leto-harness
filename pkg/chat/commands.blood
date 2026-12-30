@@ -1,0 +1,36 @@
+namespace chat
+
+priv const COMMANDS: [str; 5] = ["/compact", "/cost", "/help", "/model", "/quit"]
+
+priv const COMMANDS_HELP: str = """
+    /compact       summarize the conversation to make it shorter
+    /cost          show what this session has cost
+    /model [name]  show or change the model
+    /quit          leave, like Ctrl+D
+    Tab completes a command, the arrows bring back past questions, Alt+Enter starts a new line.
+    """
+
+@derive(Eq, Show)
+priv enum Request { Nothing, Compact, Cost, Help, Model { name: str }, Quit, Unknown { name: str }, Question }
+
+priv fn request_of(line: str) -> Request {
+    if line.is_empty() { return .Nothing }
+    let words = line.split(" ")
+    match words[0] {
+        "/compact" => .Compact
+        "/cost" => .Cost
+        "/help" => .Help
+        "/model" => .Model { name: line[words[0].len()..line.len()].trim() }
+        "/quit" => .Quit
+        _ => if words.len() == 1 && line.starts_with("/") && !line[1..line.len()].contains("/") { .Unknown { name: line.clone() } } else { .Question }
+    }
+}
+
+pub fn Chat.use_model(mut c: Chat, name: str) needs { Page } {
+    if !text.is_visible_line(name) || name.contains(" ") {
+        Page.note("a model name has no space or hidden character")
+        return
+    }
+    if !name.is_empty() { c.agent.model = name.clone() }
+    Page.note("model: ${c.agent.model}")
+}

@@ -108,15 +108,21 @@ priv fn equip(mut c: chat.Chat, choices: Choices, kit: tool.Kit, about: chat.Abo
         explore.WithExplore(move helper)
     } {
         if std.sys.Stdio.is_tty(0) {
-            provide { chat.Approver } { answer(mut c, choices.question, about) }
+            provide { chat.Approver } {
+                if is_rich() {
+                    provide { chat.Questions.Editor } { answer(mut c, choices.question, about) }
+                } else {
+                    provide { chat.Questions.Lines } { answer(mut c, choices.question, about) }
+                }
+            }
         } else {
-            provide { agent.Approver.Nobody } { answer(mut c, choices.question, about) }
+            provide { agent.Approver.Nobody, chat.Questions.Lines } { answer(mut c, choices.question, about) }
         }
     }
 }
 
 priv fn answer(mut c: chat.Chat, question: str, about: chat.About) -> chat.Outcome
-    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, chat.Page, chat.Store, chat.Keyboard, chat.CtrlC } {
+    needs { agent.Model, agent.Toolbox, agent.Approver, agent.Observer, agent.Interrupt, chat.Page, chat.Store, chat.Questions, chat.CtrlC } {
     if !question.is_empty() { return c.say(question) }
     c.talk(about)
     .Done

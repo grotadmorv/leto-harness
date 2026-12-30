@@ -25,7 +25,7 @@ pub layer Rich: agent.Observer, Page needs { std.sys.Stdio, std.sys.Tty, std.sys
 
     fn begin() {
         std.sync.Shared.with_mutex(sketch, { mut s =>
-            s.markdown = look.Markdown.new(width())
+            s.markdown = look.Markdown.new(std.num.min(columns(), MAX_WIDTH))
             s.begun = std.sys.Clock.now()
             s.after_tool = false
             info("\n")
@@ -58,11 +58,11 @@ priv fn new_sketch() -> std.sync.Shared<std.sync.Mutex<Sketch>> {
     std.sync.Shared.new_mutex<Sketch>(Sketch { markdown: look.Markdown.new(MAX_WIDTH) })
 }
 
-priv fn width() -> u64 needs { std.sys.Tty } {
+priv fn columns() -> u64 needs { std.sys.Tty } {
     let fd = std.os.from_raw(STDOUT)
     let size = (try std.sys.Tty.winsize(fd)).ok()
     let _ = std.os.into_raw(move fd)
-    if size is .Some(found) && found.cols > 0 { std.num.min(found.cols.to_u64(), MAX_WIDTH) } else { MAX_WIDTH }
+    if size is .Some(found) && found.cols > 0 { found.cols.to_u64() } else { MAX_WIDTH }
 }
 
 pub fn Sketch.show(mut s: Sketch, event: agent.Event) needs { std.sys.Stdio } {
@@ -133,8 +133,5 @@ priv fn headline(call: message.ToolCall) -> str {
 }
 
 priv fn bill(usage: agent.Usage, elapsed_ns: u64) -> str {
-    let seconds = std.text.fmt_f64_fixed(elapsed_ns.to_f64() / 1_000_000_000.0, 1)
-    let total = usage.total()
-    let tokens = if total < 1000 { "$total" } else { "${std.text.fmt_f64_fixed(total.to_f64() / 1000.0, 1)}k" }
-    "$seconds s · $tokens tokens · $$${std.text.fmt_f64_fixed(usage.cost, 4)}"
+    "${std.text.fmt_f64_fixed(elapsed_ns.to_f64() / 1_000_000_000.0, 1)} s · ${spending(usage)}"
 }

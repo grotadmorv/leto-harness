@@ -16,11 +16,17 @@ pub service Page {
     fn ask(approval: agent.Approval)
 }
 
-priv const HELP: str = "Ctrl+C stops an answer, Ctrl+D quits, /compact summarizes the conversation."
+priv const HELP: str = "Ctrl+C stops an answer, Ctrl+D quits, /help lists the commands."
 
 priv fn answer(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(s)) ?? () }
 
 pub fn info(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes(std.bytes.of_str(s)) ?? () }
+
+priv fn spending(usage: agent.Usage) -> str {
+    let total = usage.total()
+    let tokens = if total < 1000 { "$total" } else { "${std.text.fmt_f64_fixed(total.to_f64() / 1000.0, 1)}k" }
+    "$tokens tokens · $$${std.text.fmt_f64_fixed(usage.cost, 4)}"
+}
 
 priv fn wish(approval: agent.Approval) -> str {
     let access = approval.plan.access

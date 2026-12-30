@@ -5,6 +5,7 @@ Package {
     test_caps: [.Clock, .Process, .Stdio, .Tty]
     deps: [
         Dep { name: "agent" }
+        Dep { name: "editor" }
         Dep { name: "look" }
         Dep { name: "message" }
         Dep { name: "policy" }

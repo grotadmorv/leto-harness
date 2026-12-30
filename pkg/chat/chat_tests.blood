@@ -71,7 +71,7 @@ priv fn typed(line: str) -> Line { .Typed { text: line.clone() } }
 test "a conversation keeps its history" {
     let replies: Vec<agent.Completion> = [agent.Completion.answer("ok"), agent.Completion.answer("fine")]
     let lines: Vec<Line> = [typed("first\n"), typed("pasted\n"), .Late, typed("\n"), .Late, typed("second\n"), .Late]
-    provide { agent.Model.Script(move replies), Keyboard.Script(move lines), agent.Interrupt.Never, CtrlC.Never, Room } {
+    provide { agent.Model.Script(move replies), Keyboard.Script(move lines), Questions.Lines, agent.Interrupt.Never, CtrlC.Never, Room } {
         let c = start(1000, 2)?
         c.talk(About { project: "p", model: "m", sandboxed: true })
         let sent = agent.Model.TestLog.requests()
@@ -214,5 +214,24 @@ test "the rich page shows the whole request before asking" {
         Page.ask(approval())
         let shown = std.sys.Stdio.Capture.stderr_text()?
         assert shown.contains("+ x<U+001B>[2K") && shown.contains("write_file wants fs.write on a<U+202E>b")
+    }
+}
+
+test "commands are told apart from questions" {
+    for pair in [
+        ("", Request.Nothing), ("/compact", Request.Compact), ("/cost", Request.Cost), ("/help", Request.Help), ("/quit", Request.Quit)
+        ("/model", Request.Model { name: "" }), ("/model a/b", Request.Model { name: "a/b" }), ("/nope", Request.Unknown { name: "/nope" })
+        ("/etc/hosts", Request.Question), ("/why is this slow", Request.Question), ("hello", Request.Question)
+    ] { assert request_of(pair.0) == pair.1 }
+}
+
+test "commands act on the conversation" {
+    let replies: Vec<agent.Completion> = [costing("a", 1500)]
+    let lines: Vec<Line> = [typed("hi\n"), .Late, typed("/cost\n"), .Late, typed("/model x/y\n"), .Late, typed("/quit\n"), .Late, typed("never\n")]
+    provide { agent.Model.Script(move replies), Keyboard.Script(move lines), Questions.Lines, agent.Interrupt.Never, CtrlC.Never, Room } {
+        let c = start(10_000, 2)?
+        c.talk(About { project: "p", model: "m", sandboxed: true })
+        assert c.agent.model == "x/y" && agent.Model.TestLog.requests().len() == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("1.5k tokens · $$0.0000 since leto started")
     }
 }
